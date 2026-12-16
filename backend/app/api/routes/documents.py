@@ -3,8 +3,11 @@ Document Management, Source File Viewer, and Knowledge Gaps API.
 """
 
 import logging
+import mimetypes
+import re
 from pathlib import Path
 from typing import List, Optional
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
@@ -658,14 +661,44 @@ def update_document_status(
 
 
 @router.get("/api/documents/{document_id}/file")
-def download_original_document_file(document_id: int, db: Session = Depends(get_db)):
-    """Serve the original uploaded PDF/DOCX/image file from UPLOAD_DIR."""
+def download_original_document_file(
+    document_id: int,
+    download: bool = Query(default=False, description="ตั้งค่า true เพื่อบังคับดาวน์โหลดไฟล์แทนการเปิดดูบนเบราว์เซอร์"),
+    db: Session = Depends(get_db),
+):
+    """Serve the original uploaded PDF/DOCX/image file inline in browser by default (no forced download)."""
     doc = db.get(Document, document_id)
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ไม่พบเอกสารที่ระบุ")
 
     file_path = _validate_upload_path(doc.file_path)
-    return FileResponse(path=str(file_path), filename=file_path.name)
+    ext = file_path.suffix.lower()
+    explicit_mime = {
+        ".pdf": "application/pdf",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".webp": "image/webp",
+        ".tif": "image/tiff",
+        ".tiff": "image/tiff",
+        ".bmp": "image/bmp",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }
+    media_type = explicit_mime.get(ext) or mimetypes.guess_type(str(file_path))[0] or "application/octet-stream"
+
+    # Build RFC 5987 ASCII-safe Content-Disposition supporting Thai filenames without forcing download
+    ascii_fallback = re.sub(r"[^A-Za-z0-9._-]+", "_", file_path.name).strip("._") or f"document{ext}"
+    if ext and not ascii_fallback.lower().endswith(ext):
+        ascii_fallback = f"{ascii_fallback}{ext}"
+    utf8_name = quote(file_path.name, safe="")
+    disp_type = "attachment" if download else "inline"
+    content_disposition = f'{disp_type}; filename="{ascii_fallback}"; filename*=UTF-8\'\'{utf8_name}'
+
+    return FileResponse(
+        path=str(file_path),
+        media_type=media_type,
+        headers={"Content-Disposition": content_disposition},
+    )
 
 
 # ==============================================================================
