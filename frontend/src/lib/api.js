@@ -315,6 +315,45 @@ export async function testAiConfigApi(token) {
 }
 
 // ==============================================================================
+// Admin API Monitor & Quota Dashboard
+// ==============================================================================
+
+export async function fetchApiMonitorSummaryApi(token, days = 7) {
+  const res = await fetch(apiUrl(`/api/admin/api-monitor/summary?days=${encodeURIComponent(days)}`), {
+    headers: authHeaders(token),
+  });
+  return handleJsonResponse(res, "ไม่สามารถโหลดข้อมูลสถานะและปริมาณการใช้ API ได้");
+}
+
+export async function updateApiMonitorSettingsApi(token, payload) {
+  const res = await fetch(apiUrl("/api/admin/api-monitor/settings"), {
+    method: "PUT",
+    headers: authHeaders(token, { "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  return handleJsonResponse(res, "ไม่สามารถบันทึกเพดานแจ้งเตือนโควตาได้");
+}
+
+export async function runLiveApiCheckApi(token) {
+  const res = await fetch(apiUrl("/api/admin/api-monitor/live-check"), {
+    method: "POST",
+    headers: authHeaders(token),
+  });
+  return handleJsonResponse(res, "ไม่สามารถทดสอบการเชื่อมต่อ Cloud AI API ได้");
+}
+
+export async function pruneApiUsageLogsApi(token, olderThanDays = 30) {
+  const res = await fetch(
+    apiUrl(`/api/admin/api-monitor/logs?older_than_days=${encodeURIComponent(olderThanDays)}`),
+    {
+      method: "DELETE",
+      headers: authHeaders(token),
+    }
+  );
+  return handleJsonResponse(res, "ไม่สามารถล้างประวัติ Log API ได้");
+}
+
+// ==============================================================================
 // Embeddable Mascot Widgets ('น้อง OVEC') — Admin CRUD & Public Runtime
 // ==============================================================================
 

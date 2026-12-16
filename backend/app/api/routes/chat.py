@@ -23,6 +23,7 @@ from app.services.rag import (
     hybrid_search_active_chunks,
     record_knowledge_gap,
 )
+from app.services.usage_logger import set_ai_call_source
 
 router = APIRouter(tags=["Chatbot Streaming (RAG)"])
 
@@ -50,6 +51,7 @@ async def chat_stream(
       3. `event: error`    -> {"message": "..."} (only if upstream LLM fails)
       4. `event: done`     -> {"ok": true}
     """
+    set_ai_call_source("main_chat")
     matched_items, search_note = await hybrid_search_active_chunks(
         db=db,
         question=payload.question,

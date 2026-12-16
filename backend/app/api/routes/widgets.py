@@ -42,6 +42,7 @@ from app.services.rag import (
     hybrid_search_active_chunks,
     record_knowledge_gap,
 )
+from app.services.usage_logger import set_ai_call_source
 
 router = APIRouter(tags=["Embeddable Mascot Widgets (น้อง OVEC)"])
 
@@ -503,6 +504,8 @@ async def widget_chat_stream(
     # Increment usage counter
     widget.total_queries = int(widget.total_queries or 0) + 1
     db.commit()
+
+    set_ai_call_source(f"widget:{widget.name}")
 
     # Run hybrid search strictly scoped to the widget's configured group/category
     matched_items, search_note = await hybrid_search_active_chunks(

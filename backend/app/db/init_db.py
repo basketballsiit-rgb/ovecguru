@@ -18,6 +18,8 @@ from app.db.session import SessionLocal, engine
 
 # Import all models so SQLAlchemy registers every table on Base.metadata
 from app.models import (  # noqa: F401
+    ApiMonitorSettings,
+    ApiUsageLog,
     Document,
     DocumentCategory,
     DocumentChunk,

@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.api.routes import admin_users, auth, categories, chat, documents, widgets
+from app.api.routes import admin_users, api_monitor, auth, categories, chat, documents, widgets
 from app.core.config import settings
 from app.db.init_db import ensure_runtime_schema
 from app.db.session import get_db
@@ -47,6 +47,7 @@ app.include_router(categories.router)
 app.include_router(documents.router)
 app.include_router(chat.router)
 app.include_router(widgets.router)
+app.include_router(api_monitor.router)
 
 
 @app.get("/api/health", tags=["System"])

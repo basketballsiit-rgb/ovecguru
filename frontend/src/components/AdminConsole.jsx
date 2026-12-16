@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  Activity,
   AlertCircle,
   Code2,
   Cpu,
@@ -12,6 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import { fetchMeApi, fetchUsersApi, loginApi } from "../lib/api";
+import AdminApiMonitorTab from "./admin/AdminApiMonitorTab";
 import AdminArchitectureTab from "./admin/AdminArchitectureTab";
 import AdminDocumentsTab from "./admin/AdminDocumentsTab";
 import AdminTaxonomyTab from "./admin/AdminTaxonomyTab";
@@ -29,6 +31,7 @@ const SUB_TABS = [
   { id: "documents", label: "คลังเอกสาร & นำเข้าข้อมูล RAG", icon: FileUp },
   { id: "taxonomy", label: "กลุ่มประเภท & หมวดหมู่เอกสาร", icon: FolderTree },
   { id: "widgets", label: "เชื่อมต่อระบบอื่น (น้อง OVEC)", icon: Code2 },
+  { id: "api_monitor", label: "สถานะ & โควตา API", icon: Activity },
   { id: "users", label: "จัดการผู้ใช้งาน & สิทธิ์ผู้ดูแลสูงสุด", icon: Users },
   { id: "architecture", label: "สถาปัตยกรรมระบบ", icon: Cpu },
 ];
@@ -277,6 +280,10 @@ export default function AdminConsole({
           user={user}
           groups={groups}
         />
+      )}
+
+      {subTab === "api_monitor" && (
+        <AdminApiMonitorTab token={token} user={user} />
       )}
 
       {subTab === "users" && (

@@ -15,6 +15,7 @@ import httpx
 from dotenv import dotenv_values
 
 from app.core.config import BACKEND_DIR, PROJECT_ROOT, settings
+from app.services.usage_logger import estimate_tokens, record_api_usage
 
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 FALLBACK_TRIGGER_CODES = {404, 429, 500, 502, 503, 504}
@@ -207,6 +208,7 @@ async def create_embeddings_resumable(
 
         resp = None
         last_error = ""
+        batch_t0 = time.monotonic()
         for attempt in range(1, 4):
             try:
                 resp = await client.post(url, headers=headers, json=payload)
@@ -226,9 +228,20 @@ async def create_embeddings_resumable(
                 continue
             break
 
+        batch_latency = round((time.monotonic() - batch_t0) * 1000)
+
         if resp is None or resp.status_code >= 400:
+            status_code_num = int(resp.status_code) if resp is not None else 0
             status_code = resp.status_code if resp is not None else "N/A"
             body_preview = resp.text[:220] if resp is not None else last_error
+            record_api_usage(
+                operation="embedding",
+                model_name=model,
+                status_code=status_code_num,
+                success=False,
+                latency_ms=batch_latency,
+                error_message=f"HTTP {status_code}: {body_preview}",
+            )
             done_count = sum(1 for v in results if v is not None)
             if resp is not None and resp.status_code == 429:
                 warning = (
@@ -241,6 +254,21 @@ async def create_embeddings_resumable(
             )
 
         data = resp.json()
+        usage = data.get("usage") or {}
+        p_tok = int(usage.get("prompt_tokens") or 0)
+        t_tok = int(usage.get("total_tokens") or 0)
+        if not t_tok:
+            p_tok = sum(estimate_tokens(t) for t in batch)
+            t_tok = p_tok
+        record_api_usage(
+            operation="embedding",
+            model_name=model,
+            status_code=int(resp.status_code),
+            success=True,
+            prompt_tokens=p_tok,
+            total_tokens=t_tok,
+            latency_ms=batch_latency,
+        )
         items = sorted(data.get("data", []), key=lambda x: x.get("index", 0))
         if len(items) != len(batch):
             raise AIClientError("จำนวนเวกเตอร์ที่ได้รับจาก Cloud Embedding API ไม่ตรงกับจำนวน Chunk")
@@ -326,6 +354,7 @@ async def expand_search_query(question: str) -> str:
         payload["reasoning_effort"] = "low"
 
     client = _get_http_client()
+    exp_t0 = time.monotonic()
     try:
         resp = await client.post(
             url,
@@ -333,7 +362,16 @@ async def expand_search_query(question: str) -> str:
             json=payload,
             timeout=httpx.Timeout(connect=4.0, read=5.0, write=5.0, pool=4.0),
         )
+        exp_latency = round((time.monotonic() - exp_t0) * 1000)
         if resp.status_code >= 400:
+            record_api_usage(
+                operation="expand",
+                model_name=model_name,
+                status_code=int(resp.status_code),
+                success=False,
+                latency_ms=exp_latency,
+                error_message=f"HTTP {resp.status_code}: {resp.text[:200]}",
+            )
             return ""
         data = resp.json()
         choices = data.get("choices") or []
@@ -342,8 +380,30 @@ async def expand_search_query(question: str) -> str:
         expanded = str((choices[0].get("message") or {}).get("content") or "").strip()
         # Keep it clean single-line
         expanded = " ".join(expanded.split())
+        usage = data.get("usage") or {}
+        p_tok = int(usage.get("prompt_tokens") or estimate_tokens(question))
+        c_tok = int(usage.get("completion_tokens") or estimate_tokens(expanded))
+        t_tok = int(usage.get("total_tokens") or (p_tok + c_tok))
+        record_api_usage(
+            operation="expand",
+            model_name=model_name,
+            status_code=int(resp.status_code),
+            success=True,
+            prompt_tokens=p_tok,
+            completion_tokens=c_tok,
+            total_tokens=t_tok,
+            latency_ms=exp_latency,
+        )
         return expanded[:240]
-    except Exception:
+    except Exception as exc:
+        record_api_usage(
+            operation="expand",
+            model_name=model_name,
+            status_code=0,
+            success=False,
+            latency_ms=round((time.monotonic() - exp_t0) * 1000),
+            error_message=str(exc),
+        )
         return ""
 
 
@@ -377,11 +437,16 @@ async def stream_chat_completion(
 
     discovered_loaded = False
     last_error_msg = "ไม่สามารถเชื่อมต่อ Cloud LLM API ได้"
+    last_status_code = 0
+    last_tried_model = primary_model
     client = _get_http_client()
+    prompt_est = sum(estimate_tokens(str(m.get("content") or "")) for m in messages)
+    stream_t0 = time.monotonic()
 
     model_idx = 0
     while model_idx < len(model_chain):
         model_name = model_chain[model_idx]
+        last_tried_model = model_name
         is_gemini_compat = "generativelanguage.googleapis.com" in base_url.lower()
         payload: Dict[str, object] = {
             "model": model_name,
@@ -398,6 +463,8 @@ async def stream_chat_completion(
         req_timeout = httpx.Timeout(connect=10.0, read=45.0, write=15.0, pool=10.0)
 
         yielded_any = False
+        output_chars = 0
+        reported_usage: Dict[str, int] = {}
         try:
             async with client.stream(
                 "POST", url, headers=headers, json=payload, timeout=req_timeout
@@ -411,6 +478,7 @@ async def stream_chat_completion(
                     ) as retry_resp:
                         if retry_resp.status_code in FALLBACK_TRIGGER_CODES:
                             body = (await retry_resp.aread()).decode("utf-8", errors="ignore")
+                            last_status_code = int(retry_resp.status_code)
                             last_error_msg = (
                                 f"Cloud LLM API ({model_name}) ตอบกลับสถานะ {retry_resp.status_code}: {body[:240]}"
                             )
@@ -418,9 +486,18 @@ async def stream_chat_completion(
                             continue
                         if retry_resp.status_code >= 400:
                             body = (await retry_resp.aread()).decode("utf-8", errors="ignore")
-                            raise AIClientError(
+                            err_text = (
                                 f"Cloud LLM API ({model_name}) ตอบกลับสถานะ {retry_resp.status_code}: {body[:300]}"
                             )
+                            record_api_usage(
+                                operation="chat",
+                                model_name=model_name,
+                                status_code=int(retry_resp.status_code),
+                                success=False,
+                                latency_ms=round((time.monotonic() - stream_t0) * 1000),
+                                error_message=err_text,
+                            )
+                            raise AIClientError(err_text)
                         _working_model_cache["primary"] = primary_model
                         _working_model_cache["model"] = model_name
                         _working_model_cache["expires_at"] = time.monotonic() + _CACHE_TTL_SECONDS
@@ -435,6 +512,8 @@ async def stream_chat_completion(
                                 chunk = json.loads(data_str)
                             except json.JSONDecodeError:
                                 continue
+                            if isinstance(chunk.get("usage"), dict):
+                                reported_usage = chunk["usage"]
                             choices = chunk.get("choices") or []
                             if not choices:
                                 continue
@@ -442,11 +521,25 @@ async def stream_chat_completion(
                             content = delta.get("content")
                             if content:
                                 yielded_any = True
+                                output_chars += len(content)
                                 yield content
+                        p_tok = int(reported_usage.get("prompt_tokens") or prompt_est)
+                        c_tok = int(reported_usage.get("completion_tokens") or max(1, output_chars // 3))
+                        record_api_usage(
+                            operation="chat",
+                            model_name=model_name,
+                            status_code=200,
+                            success=True,
+                            prompt_tokens=p_tok,
+                            completion_tokens=c_tok,
+                            total_tokens=int(reported_usage.get("total_tokens") or (p_tok + c_tok)),
+                            latency_ms=round((time.monotonic() - stream_t0) * 1000),
+                        )
                         return
 
                 if resp.status_code in FALLBACK_TRIGGER_CODES:
                     body = (await resp.aread()).decode("utf-8", errors="ignore")
+                    last_status_code = int(resp.status_code)
                     last_error_msg = (
                         f"Cloud LLM API ({model_name}) ตอบกลับสถานะ {resp.status_code}: {body[:240]}"
                     )
@@ -461,9 +554,18 @@ async def stream_chat_completion(
 
                 if resp.status_code >= 400:
                     body = (await resp.aread()).decode("utf-8", errors="ignore")
-                    raise AIClientError(
+                    err_text = (
                         f"Cloud LLM API ({model_name}) ตอบกลับสถานะ {resp.status_code}: {body[:300]}"
                     )
+                    record_api_usage(
+                        operation="chat",
+                        model_name=model_name,
+                        status_code=int(resp.status_code),
+                        success=False,
+                        latency_ms=round((time.monotonic() - stream_t0) * 1000),
+                        error_message=err_text,
+                    )
+                    raise AIClientError(err_text)
 
                 # Cache this responsive model for 10 minutes so next question streams immediately!
                 _working_model_cache["primary"] = primary_model
@@ -481,6 +583,8 @@ async def stream_chat_completion(
                         chunk = json.loads(data_str)
                     except json.JSONDecodeError:
                         continue
+                    if isinstance(chunk.get("usage"), dict):
+                        reported_usage = chunk["usage"]
                     choices = chunk.get("choices") or []
                     if not choices:
                         continue
@@ -488,11 +592,34 @@ async def stream_chat_completion(
                     content = delta.get("content")
                     if content:
                         yielded_any = True
+                        output_chars += len(content)
                         yield content
+
+                p_tok = int(reported_usage.get("prompt_tokens") or prompt_est)
+                c_tok = int(reported_usage.get("completion_tokens") or max(1, output_chars // 3))
+                record_api_usage(
+                    operation="chat",
+                    model_name=model_name,
+                    status_code=200,
+                    success=True,
+                    prompt_tokens=p_tok,
+                    completion_tokens=c_tok,
+                    total_tokens=int(reported_usage.get("total_tokens") or (p_tok + c_tok)),
+                    latency_ms=round((time.monotonic() - stream_t0) * 1000),
+                )
                 return
         except httpx.HTTPError as exc:
+            last_status_code = 0
             last_error_msg = f"เชื่อมต่อ Cloud LLM API ({model_name}) ไม่สำเร็จหรือหมดเวลา: {exc}"
             if yielded_any:
+                record_api_usage(
+                    operation="chat",
+                    model_name=model_name,
+                    status_code=0,
+                    success=False,
+                    latency_ms=round((time.monotonic() - stream_t0) * 1000),
+                    error_message=last_error_msg,
+                )
                 raise AIClientError(last_error_msg) from exc
             if not discovered_loaded:
                 discovered_loaded = True
@@ -502,4 +629,12 @@ async def stream_chat_completion(
                         model_chain.append(m)
             model_idx += 1
 
+    record_api_usage(
+        operation="chat",
+        model_name=last_tried_model,
+        status_code=last_status_code,
+        success=False,
+        latency_ms=round((time.monotonic() - stream_t0) * 1000),
+        error_message=last_error_msg,
+    )
     raise AIClientError(last_error_msg)

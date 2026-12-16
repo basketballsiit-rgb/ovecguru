@@ -54,6 +54,7 @@ from app.services.ai_client import (
 from app.services.chunker import chunk_thai_official_text
 from app.services.embed_queue import schedule_background_embedding
 from app.services.ocr import extract_document_text, save_uploaded_file
+from app.services.usage_logger import set_ai_call_source
 
 router = APIRouter(tags=["Documents, OCR Ingestion & Knowledge Gaps"])
 
@@ -266,6 +267,7 @@ async def commit_document_incremental(
         )
 
     # Call Cloud Embedding API (incremental — only for this document's chunks)
+    set_ai_call_source("document_ingest")
     embeddings: List[Optional[List[float]]] = [None] * len(prepared_chunks)
     embedded_count = 0
     embedding_warning: Optional[str] = None
@@ -509,6 +511,7 @@ async def reembed_document_chunks(
         for c in immediate_chunks
     ]
     try:
+        set_ai_call_source("document_ingest")
         vectors, warning = await create_embeddings_resumable(
             texts, batch_size=40, throttle_seconds=0.0
         )

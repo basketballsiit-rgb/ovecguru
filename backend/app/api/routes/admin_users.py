@@ -32,6 +32,7 @@ from app.services.ai_client import (
     list_available_models,
     mask_api_key,
 )
+from app.services.usage_logger import set_ai_call_source
 
 router = APIRouter(tags=["Admin Users & Governance"])
 
@@ -341,6 +342,7 @@ def update_ai_config(
 async def test_ai_config(_admin: User = Depends(super_admin_only)) -> dict:
     """Test the configured Cloud AI API by requesting a single test embedding."""
     try:
+        set_ai_call_source("admin_test")
         vectors = await create_embeddings(["ทดสอบการเชื่อมต่อ OVEC GUIDE Cloud AI API"])
         dim = len(vectors[0]) if vectors else 0
         return {

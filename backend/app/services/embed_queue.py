@@ -17,6 +17,7 @@ from sqlalchemy.orm import joinedload
 from app.db.session import SessionLocal
 from app.models import Document, DocumentChunk
 from app.services.ai_client import AIClientError, create_embeddings_resumable, is_ai_configured
+from app.services.usage_logger import set_ai_call_source
 
 logger = logging.getLogger("ovec_guru.embed_queue")
 
@@ -33,6 +34,7 @@ def is_document_embedding(document_id: int) -> bool:
 
 
 async def _run_background_embedding(document_id: int) -> None:
+    set_ai_call_source("background_embed")
     if not is_ai_configured():
         _active_doc_ids.discard(document_id)
         return

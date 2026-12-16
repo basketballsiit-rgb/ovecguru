@@ -1,5 +1,6 @@
 """Export all SQLAlchemy models so Base.metadata registers every table."""
 
+from app.models.api_usage import ApiMonitorSettings, ApiUsageLog
 from app.models.document import (
     Document,
     DocumentCategory,
@@ -14,6 +15,8 @@ from app.models.user import User, UserRole, UserStatus
 from app.models.widget import WidgetClient
 
 __all__ = [
+    "ApiUsageLog",
+    "ApiMonitorSettings",
     "User",
     "UserRole",
     "UserStatus",
