@@ -2,12 +2,14 @@
 Document Management, Source File Viewer, and Knowledge Gaps API.
 """
 
+import logging
 from pathlib import Path
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.deps import (
@@ -53,8 +55,10 @@ from app.services.ai_client import (
 )
 from app.services.chunker import chunk_thai_official_text
 from app.services.embed_queue import schedule_background_embedding
-from app.services.ocr import extract_document_text, save_uploaded_file
+from app.services.ocr import extract_document_text, sanitize_extracted_text, save_uploaded_file
 from app.services.usage_logger import set_ai_call_source
+
+logger = logging.getLogger("ovec_guru.documents")
 
 router = APIRouter(tags=["Documents, OCR Ingestion & Knowledge Gaps"])
 
@@ -64,6 +68,18 @@ ingestion_roles = require_roles(
     UserRole.OCR_REVIEWER,
 )
 admin_or_knowledge = require_roles(UserRole.SUPER_ADMIN, UserRole.KNOWLEDGE_ADMIN)
+
+
+def _clean_db_text(value: Optional[str], max_len: Optional[int] = None) -> Optional[str]:
+    """Strip PostgreSQL-illegal NUL/control bytes and optionally clamp length to DB column width."""
+    if value is None:
+        return None
+    cleaned = sanitize_extracted_text(value).strip()
+    if not cleaned:
+        return None
+    if max_len is not None and len(cleaned) > max_len:
+        return cleaned[: max_len - 1].rstrip() + "…"
+    return cleaned
 
 
 def _to_document_response(
@@ -239,24 +255,42 @@ async def commit_document_incremental(
                 detail="ไม่พบเอกสารฉบับเดิมที่ต้องการแทนที่",
             )
 
+    clean_title = _clean_db_text(payload.title, max_len=500)
+    if not clean_title or len(clean_title) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="กรุณาระบุชื่อเอกสารที่ถูกต้อง (อย่างน้อย 2 ตัวอักษร)",
+        )
+    clean_file_path = _clean_db_text(payload.file_path, max_len=1024) or "manual://draft"
+
     # Build final chunk list from either explicitly reviewed chunks or edited content_text
+    # Always sanitize every string against PostgreSQL-fatal NUL bytes (\x00) and column length overflows.
     prepared_chunks = []
     if payload.chunks:
-        for idx, ch in enumerate(payload.chunks):
+        for ch in payload.chunks:
+            clean_content = sanitize_extracted_text(ch.content_text).strip()
+            if not clean_content:
+                continue
             prepared_chunks.append(
                 {
-                    "chunk_index": ch.chunk_index if ch.chunk_index is not None else idx,
-                    "clause_heading": ch.clause_heading,
-                    "content_text": ch.content_text.strip(),
+                    "chunk_index": len(prepared_chunks),
+                    "clause_heading": _clean_db_text(ch.clause_heading, max_len=500),
+                    "content_text": clean_content,
                 }
             )
     elif payload.content_text and payload.content_text.strip():
-        for ch in chunk_thai_official_text(payload.content_text):
+        for ch in chunk_thai_official_text(sanitize_extracted_text(payload.content_text)):
+            clean_content = sanitize_extracted_text(str(ch["content_text"])).strip()
+            if not clean_content:
+                continue
             prepared_chunks.append(
                 {
-                    "chunk_index": int(ch["chunk_index"]),
-                    "clause_heading": ch["clause_heading"],
-                    "content_text": str(ch["content_text"]),
+                    "chunk_index": len(prepared_chunks),
+                    "clause_heading": _clean_db_text(
+                        str(ch["clause_heading"]) if ch["clause_heading"] is not None else None,
+                        max_len=500,
+                    ),
+                    "content_text": clean_content,
                 }
             )
 
@@ -273,7 +307,7 @@ async def commit_document_incremental(
     embedding_warning: Optional[str] = None
 
     texts_to_embed = [
-        f"{payload.title}\n{c['clause_heading'] or ''}\n{c['content_text']}".strip()
+        f"{clean_title}\n{c['clause_heading'] or ''}\n{c['content_text']}".strip()
         for c in prepared_chunks
     ]
 
@@ -305,37 +339,45 @@ async def commit_document_incremental(
             "ยังไม่ได้ตั้งค่า AI_API_KEY ในไฟล์ .env ระบบบันทึกเฉพาะข้อความ Chunk โดยยังไม่มีเวกเตอร์ Embedding"
         )
 
-    new_doc = Document(
-        title=payload.title.strip(),
-        category_id=category.id,
-        effective_date=payload.effective_date,
-        ingestion_type=payload.ingestion_type,
-        file_path=payload.file_path,
-        status=DocumentStatus.ACTIVE,
-        created_by=current_user.id,
-    )
-    db.add(new_doc)
-    db.flush()
-
-    for ch_data, vec in zip(prepared_chunks, embeddings):
-        db.add(
-            DocumentChunk(
-                document_id=new_doc.id,
-                clause_heading=ch_data["clause_heading"],
-                content_text=ch_data["content_text"],
-                embedding=vec,
-                chunk_index=ch_data["chunk_index"],
-            )
+    try:
+        new_doc = Document(
+            title=clean_title,
+            category_id=category.id,
+            effective_date=payload.effective_date,
+            ingestion_type=payload.ingestion_type,
+            file_path=clean_file_path,
+            status=DocumentStatus.ACTIVE,
+            created_by=current_user.id,
         )
+        db.add(new_doc)
+        db.flush()
 
-    archived_old_id: Optional[int] = None
-    if old_doc is not None:
-        old_doc.status = DocumentStatus.ARCHIVED
-        archived_old_id = old_doc.id
+        for ch_data, vec in zip(prepared_chunks, embeddings):
+            db.add(
+                DocumentChunk(
+                    document_id=new_doc.id,
+                    clause_heading=ch_data["clause_heading"],
+                    content_text=ch_data["content_text"],
+                    embedding=vec,
+                    chunk_index=ch_data["chunk_index"],
+                )
+            )
 
-    db.commit()
-    db.refresh(new_doc)
-    new_doc.category = category
+        archived_old_id: Optional[int] = None
+        if old_doc is not None:
+            old_doc.status = DocumentStatus.ARCHIVED
+            archived_old_id = old_doc.id
+
+        db.commit()
+        db.refresh(new_doc)
+        new_doc.category = category
+    except (SQLAlchemyError, ValueError) as exc:
+        db.rollback()
+        logger.exception("Failed to commit document %r (%d chunks)", clean_title, len(prepared_chunks))
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"ไม่สามารถบันทึกเอกสารลงฐานข้อมูลได้: {exc}",
+        )
 
     # Automatically continue embedding any remaining chunks in the background
     if is_ai_configured() and embedded_count < len(prepared_chunks):
@@ -457,7 +499,9 @@ def update_document_metadata(
         doc.category = cat
 
     if payload.title is not None:
-        doc.title = payload.title.strip()
+        clean_title = _clean_db_text(payload.title, max_len=500)
+        if clean_title:
+            doc.title = clean_title
     if payload.effective_date is not None:
         doc.effective_date = payload.effective_date
 

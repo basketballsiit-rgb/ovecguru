@@ -21,11 +21,27 @@ CLAUSE_HEADER_RE = re.compile(
 )
 
 
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufeff]")
+MAX_CLAUSE_HEADING_LEN = 500
+
+
 def _normalize_text(raw_text: str) -> str:
-    text = raw_text.replace("\r\n", "\n").replace("\r", "\n")
+    text = (raw_text or "").replace("\r\n", "\n").replace("\r", "\n")
+    text = _CTRL_CHARS_RE.sub("", text)
     # Collapse excessive blank lines while preserving paragraph breaks
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()
+
+
+def _clamp_heading(heading: Optional[str], max_len: int = MAX_CLAUSE_HEADING_LEN) -> Optional[str]:
+    if not heading:
+        return None
+    cleaned = _CTRL_CHARS_RE.sub("", heading).strip()
+    if not cleaned:
+        return None
+    if len(cleaned) <= max_len:
+        return cleaned
+    return cleaned[: max_len - 1].rstrip() + "…"
 
 
 def _split_long_block(text: str, max_chars: int = 1200, overlap_chars: int = 120) -> List[str]:
@@ -195,9 +211,12 @@ def chunk_thai_official_text(
         parts = _split_long_block(text_body, max_chars=max_chars, overlap_chars=overlap_chars)
         total_parts = len(parts)
         for part_no, part_text in enumerate(parts, start=1):
-            part_heading = (
-                f"{heading} (ส่วน {part_no}/{total_parts})" if (heading and total_parts > 1) else heading
-            )
+            suffix = f" (ส่วน {part_no}/{total_parts})" if (heading and total_parts > 1) else ""
+            if heading and suffix:
+                base_limit = max(40, MAX_CLAUSE_HEADING_LEN - len(suffix))
+                part_heading = f"{_clamp_heading(heading, base_limit)}{suffix}"
+            else:
+                part_heading = _clamp_heading(heading, MAX_CLAUSE_HEADING_LEN)
             final_chunks.append(
                 {
                     "chunk_index": chunk_idx,

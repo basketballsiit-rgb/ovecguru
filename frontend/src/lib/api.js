@@ -26,12 +26,38 @@ function authHeaders(token, extra = {}) {
 }
 
 async function handleJsonResponse(res, fallbackMessage) {
-  const data = await res.json().catch(() => ({}));
+  const rawText = await res.text().catch(() => "");
+  let data = {};
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      data = {};
+    }
+  }
   if (!res.ok) {
     const detail = Array.isArray(data.detail)
       ? data.detail.map((d) => d.msg).join(", ")
       : data.detail;
-    throw new Error(detail || fallbackMessage);
+    if (detail) {
+      throw new Error(detail);
+    }
+    if (res.status === 413) {
+      throw new Error(
+        `${fallbackMessage} (HTTP 413: ขนาดข้อมูลใหญ่เกินขีดจำกัดของ Nginx client_max_body_size)`
+      );
+    }
+    if (res.status === 502 || res.status === 504) {
+      throw new Error(
+        `${fallbackMessage} (HTTP ${res.status}: เซิร์ฟเวอร์ใช้เวลาประมวลผลนานเกินกำหนดหรือกำลังรีสตาร์ท กรุณาลองใหม่อีกครั้ง)`
+      );
+    }
+    const cleanSnippet = rawText.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 140);
+    throw new Error(
+      cleanSnippet
+        ? `${fallbackMessage} (HTTP ${res.status}: ${cleanSnippet})`
+        : `${fallbackMessage} (HTTP ${res.status})`
+    );
   }
   return data;
 }

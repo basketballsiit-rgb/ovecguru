@@ -37,7 +37,7 @@ import {
 import { formatThaiDate } from "../../lib/format";
 
 function detectGarbledTextClient(text) {
-  const raw = (text || "").trim();
+  const raw = (text || "").replace(/\.{3,}|_{3,}|-{4,}|…+/g, " ").trim();
   if (raw.length < 40) return false;
   const compact = raw.replace(/\s+/g, "");
   const total = compact.length;
@@ -141,6 +141,7 @@ export default function AdminDocumentsTab({
   const [notice, setNotice] = useState(null); // { type: 'success'|'error'|'warning', text }
   const fileInputRef = useRef(null);
   const formTopRef = useRef(null);
+  const skipNextChunkPreviewRef = useRef(false);
 
   const canManageCategories =
     user.role === "super_admin" ||
@@ -223,6 +224,10 @@ export default function AdminDocumentsTab({
       setChunksPreview([]);
       return;
     }
+    if (skipNextChunkPreviewRef.current) {
+      skipNextChunkPreviewRef.current = false;
+      return;
+    }
     const timer = setTimeout(async () => {
       setChunking(true);
       try {
@@ -291,6 +296,7 @@ export default function AdminDocumentsTab({
       setUploadedInfo(res);
       setIngestionType(res.ingestion_type);
       setFilePath(res.file_path);
+      skipNextChunkPreviewRef.current = true;
       setExtractedText(res.extracted_text || "");
       setChunksPreview(res.chunks_preview || []);
       if (!title.trim()) {
@@ -347,6 +353,7 @@ export default function AdminDocumentsTab({
     const parsedCategoryId = isDirectGroup ? null : Number(categoryId);
 
     try {
+      const hasPreviewChunks = chunksPreview.length > 0;
       const res = await commitDocumentApi(token, {
         title: title.trim(),
         category_id: parsedCategoryId,
@@ -354,15 +361,15 @@ export default function AdminDocumentsTab({
         effective_date: effectiveDate || null,
         ingestion_type: ingestionType,
         file_path: filePath || "manual://draft",
-        chunks:
-          chunksPreview.length > 0
-            ? chunksPreview.map((c) => ({
-                clause_heading: c.clause_heading,
-                content_text: c.content_text,
-                chunk_index: c.chunk_index,
-              }))
-            : undefined,
-        content_text: extractedText,
+        chunks: hasPreviewChunks
+          ? chunksPreview.map((c) => ({
+              clause_heading: c.clause_heading,
+              content_text: c.content_text,
+              chunk_index: c.chunk_index,
+            }))
+          : undefined,
+        // Omit duplicate full text when chunks are already provided (cuts POST payload in half for 100+ page PDFs)
+        content_text: hasPreviewChunks ? undefined : extractedText,
         replace_document_id: replaceDocId ? Number(replaceDocId) : null,
       });
 
