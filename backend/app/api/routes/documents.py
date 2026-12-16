@@ -183,6 +183,7 @@ def extract_and_preview_document(
         used_ocr=bool(extraction["used_ocr"]),
         extracted_text=extracted_text,
         chunks_preview=chunks_preview,
+        quality_warning=extraction.get("quality_warning"),
     )
 
 

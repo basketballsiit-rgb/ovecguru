@@ -7,7 +7,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Dict, Optional, Tuple
 
 from docx import Document as DocxDocument
 from fastapi import HTTPException, UploadFile, status
@@ -96,32 +96,109 @@ def _ocr_image_file(img_path: str) -> str:
         return _ocr_image(img)
 
 
+_VALID_TECH_TOKEN_RE = re.compile(
+    r"^(https?://\S+|[\w.+-]+@[\w.-]+\.\w+|\d{1,4}[-/.:]\d{1,2}(?:[-/.:]\d{1,4})?|[A-Za-z]{1,6}[-.]?\d+(?:\.\d+)*)$"
+)
+_ENGLISH_CONTRACTION_RE = re.compile(r"^[A-Za-z]+(?:'(?:s|t|re|ve|ll|d|m))?$", re.IGNORECASE)
+
+
+def _is_corrupt_ascii_token(tok: str) -> bool:
+    """Identify ASCII gibberish tokens produced when an English-only OCR scans Thai pages.
+
+    Examples from real OVEC scanned PDFs:
+      - '~1un..:iTuf!ru::m1:wm1m1e:n~1Pimn'
+      - 'm::Y111..:iPim~n6m1'
+      - 'flYI:W.', 'cgioi;noo', "el'1..:i5..:i", "11vi'1f.lm1'1(;)fl11Pifl~1bbfl::fl11'lh::d'"
+    """
+    cleaned = tok.strip("()[]{},.")
+    if len(cleaned) < 3:
+        return False
+    # Ignore tokens containing Thai letters (handled separately by Thai readability checks)
+    if re.search(r"[ก-๛]", cleaned):
+        return False
+    # Ignore normal URLs, emails, dates, times, and standard codes like ISO-9001, v2.5, 08:30
+    if _VALID_TECH_TOKEN_RE.match(cleaned) or _ENGLISH_CONTRACTION_RE.match(cleaned):
+        return False
+
+    # Repeated or bizarre inline punctuation (::, .., ~~, ', ~, !, ; glued to alphanumerics)
+    if "::" in cleaned or ".." in cleaned or "~" in cleaned or "`" in cleaned:
+        return True
+    if re.search(r"[A-Za-z0-9][;:!\"'][A-Za-z0-9]", cleaned):
+        return True
+    # Interleaved letter-digit-letter or digit-letter-digit noise (e.g. wm1m1e, n6m1, 11vi1f)
+    if re.search(r"[A-Za-z]\d+[A-Za-z]|\d+[A-Za-z]+\d+", cleaned):
+        return True
+    # Random mid-word uppercase jumps combined with digits or punctuation (e.g. iTuf!, flYI:W, iPim)
+    if re.search(r"[a-z][A-Z]", cleaned) and re.search(r"[\d:;~'!\"\\.]", cleaned):
+        return True
+    # Excessive non-alphanumeric marks inside a single token (2+ symbols inside one word)
+    inner_punct = re.findall(r"[^A-Za-z0-9-]", cleaned)
+    if len(inner_punct) >= 2:
+        return True
+
+    return False
+
+
 def _is_garbled_pdf_text(text: str) -> bool:
-    """Detect broken ToUnicode CMap / legacy Thai PDF mojibake so we auto-fallback to Thai OCR."""
+    """Detect broken ToUnicode CMap / legacy Thai mojibake / English-only OCR gibberish
+    so we auto-fallback to Thai OCR (Poppler + Tesseract tha+eng).
+    """
     compact = re.sub(r"\s+", "", text)
     total = len(compact)
     if total == 0:
         return True
 
     # Readable Thai (ก-๛) and standard Latin/digits
+    thai_count = len(re.findall(r"[ก-๛]", compact))
     readable = len(re.findall(r"[ก-๛A-Za-z0-9]", compact))
-    # Common mojibake glyphs from broken Thai PDF CMaps: arrows, box-drawing, PUA, control/replacement
+    # Common mojibake glyphs from broken Thai PDF CMaps: arrows, box-drawing, PUA, replacement
     weird_unicode = len(re.findall(r"[\u2190-\u27ff\ue000-\uf8ff\ufffd]", compact))
-    # Dense noise punctuation (@, #, %, $, ^, `, <, >, ?, |, /, \)
-    noise_punct = len(re.findall(r"[@#%$^`<>?|/\\]", compact))
+    # Dense noise punctuation (@, #, %, $, ^, `, <, >, ?, |, /, \, ~)
+    noise_punct = len(re.findall(r"[@#%$^`<>?|/\\~]", compact))
 
+    thai_ratio = thai_count / total
     readable_ratio = readable / total
     weird_ratio = weird_unicode / total
     noise_ratio = noise_punct / total
 
-    # Normal Thai/English official PDFs have >80% readable characters and <2% weird glyphs
+    # 1) Standard unreadable / PUA / symbol-heavy mojibake
     if readable_ratio < 0.65:
         return True
     if weird_ratio > 0.03:
         return True
     if noise_ratio > 0.12:
         return True
+
+    # 2) Broken Thai encoding mixed with symbols (e.g. '๒%๕@[เอก16๑๓1อ7') or
+    #    English-only OCR text layer embedded on Thai scanned PDFs
+    tokens = [t for t in re.split(r"\s+", text.strip()) if len(t) >= 3]
+    if len(tokens) >= 6:
+        corrupt_tokens = sum(1 for t in tokens if _is_corrupt_ascii_token(t))
+        corrupt_ratio = corrupt_tokens / len(tokens)
+        if corrupt_ratio >= 0.22:
+            return True
+        # When almost no Thai letters exist at all, apply a tighter check for ASCII scan gibberish
+        if thai_ratio < 0.05 and corrupt_ratio >= 0.14:
+            return True
+
+    # 3) High density of suspicious inline punctuation sequences ('::', '..', '~', "'1", "1'")
+    weird_seqs = len(re.findall(r"::|\.\.|~|'1|1'|\"'|'\"|;[A-Za-z0-9]", text))
+    if total >= 60 and (weird_seqs / (total / 100.0)) >= 2.2:
+        return True
+
     return False
+
+
+def detect_text_quality_warning(text: str) -> Optional[str]:
+    """Return a clear Thai warning if final extracted text still looks garbled or unreadable."""
+    if not text or not text.strip():
+        return "ไม่พบข้อความในไฟล์ กรุณาตรวจสอบไฟล์ต้นฉบับหรือเปิดใช้ Thai OCR"
+    if _is_garbled_pdf_text(text):
+        return (
+            "ตรวจพบข้อความที่มีลักษณะเป็นตัวหนังสือต่างดาวหรือฟอนต์เพี้ยน "
+            "กรุณาติ๊ก 'บังคับใช้ Thai OCR' แล้วอัปโหลดใหม่ หรือตรวจแก้ข้อความให้เป็นภาษาไทยที่อ่านได้ก่อนกดนำเข้าคลัง Vector DB"
+        )
+    return None
 
 
 def _extract_from_pdf(file_path: Path, force_ocr: bool = False) -> Dict[str, object]:
@@ -180,11 +257,13 @@ def _extract_from_pdf(file_path: Path, force_ocr: bool = False) -> Dict[str, obj
                         ocr_pages.append(page_text)
 
         ocr_text = "\n\n".join(ocr_pages).strip()
+        final_text = ocr_text or combined_text
         return {
-            "extracted_text": ocr_text or combined_text,
+            "extracted_text": final_text,
             "page_count": page_count,
             "used_ocr": True,
             "ingestion_type": "pdf_ocr",
+            "quality_warning": detect_text_quality_warning(final_text),
         }
 
     return {
@@ -192,6 +271,7 @@ def _extract_from_pdf(file_path: Path, force_ocr: bool = False) -> Dict[str, obj
         "page_count": page_count,
         "used_ocr": False,
         "ingestion_type": "pdf_text",
+        "quality_warning": detect_text_quality_warning(combined_text),
     }
 
 
@@ -209,11 +289,13 @@ def _extract_from_docx(file_path: Path) -> Dict[str, object]:
             if row_cells:
                 parts.append(" | ".join(row_cells))
 
+    final_text = "\n\n".join(parts).strip()
     return {
-        "extracted_text": "\n\n".join(parts).strip(),
+        "extracted_text": final_text,
         "page_count": max(1, len(parts) // 25 + 1),
         "used_ocr": False,
         "ingestion_type": "docx",
+        "quality_warning": detect_text_quality_warning(final_text),
     }
 
 
@@ -225,6 +307,7 @@ def _extract_from_image(file_path: Path) -> Dict[str, object]:
         "page_count": 1,
         "used_ocr": True,
         "ingestion_type": "pdf_ocr",
+        "quality_warning": detect_text_quality_warning(text),
     }
 
 

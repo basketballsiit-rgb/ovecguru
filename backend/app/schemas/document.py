@@ -23,6 +23,7 @@ class ExtractPreviewResponse(BaseModel):
     used_ocr: bool
     extracted_text: str
     chunks_preview: List[ChunkPreviewItem]
+    quality_warning: Optional[str] = None
 
 
 class ChunkPreviewRequest(BaseModel):

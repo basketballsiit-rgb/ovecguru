@@ -36,6 +36,54 @@ import {
 } from "../../lib/api";
 import { formatThaiDate } from "../../lib/format";
 
+function detectGarbledTextClient(text) {
+  const raw = (text || "").trim();
+  if (raw.length < 40) return false;
+  const compact = raw.replace(/\s+/g, "");
+  const total = compact.length;
+  if (!total) return false;
+
+  const thaiCount = (compact.match(/[ก-๛]/g) || []).length;
+  const readableCount = (compact.match(/[ก-๛A-Za-z0-9]/g) || []).length;
+  const weirdUnicode = (compact.match(/[\u2190-\u27ff\ue000-\uf8ff\ufffd]/g) || []).length;
+  const noisePunct = (compact.match(/[@#%$^`<>?|/\\~]/g) || []).length;
+
+  if (readableCount / total < 0.65) return true;
+  if (weirdUnicode / total > 0.03) return true;
+  if (noisePunct / total > 0.12) return true;
+
+  const tokens = raw.split(/\s+/).filter((t) => t.length >= 3);
+  if (tokens.length >= 6) {
+    const validTech =
+      /^(https?:\/\/\S+|[\w.+-]+@[\w.-]+\.\w+|\d{1,4}[-/.:]\d{1,2}(?:[-/.:]\d{1,4})?|[A-Za-z]{1,6}[-.]?\d+(?:\.\d+)*)$/;
+    const engContraction = /^[A-Za-z]+(?:'(?:s|t|re|ve|ll|d|m))?$/i;
+    let corrupt = 0;
+    for (const tok of tokens) {
+      const cleaned = tok.replace(/^[()[\]{},.]+|[()[\]{},.]+$/g, "");
+      if (cleaned.length < 3 || /[ก-๛]/.test(cleaned)) continue;
+      if (validTech.test(cleaned) || engContraction.test(cleaned)) continue;
+      if (
+        cleaned.includes("::") ||
+        cleaned.includes("..") ||
+        cleaned.includes("~") ||
+        /[A-Za-z0-9][;:!"'][A-Za-z0-9]/.test(cleaned) ||
+        /[A-Za-z]\d+[A-Za-z]|\d+[A-Za-z]+\d+/.test(cleaned) ||
+        (cleaned.match(/[^A-Za-z0-9-]/g) || []).length >= 2
+      ) {
+        corrupt += 1;
+      }
+    }
+    const corruptRatio = corrupt / tokens.length;
+    if (corruptRatio >= 0.22) return true;
+    if (thaiCount / total < 0.05 && corruptRatio >= 0.14) return true;
+  }
+
+  const weirdSeqs = (raw.match(/::|\.\.|~|'1|1'|"'|'"|;[A-Za-z0-9]/g) || []).length;
+  if (total >= 60 && weirdSeqs / (total / 100) >= 2.2) return true;
+
+  return false;
+}
+
 export default function AdminDocumentsTab({
   token,
   user,
@@ -64,6 +112,7 @@ export default function AdminDocumentsTab({
   const [ingestionType, setIngestionType] = useState("manual");
   const [filePath, setFilePath] = useState("manual://draft");
   const [uploadedInfo, setUploadedInfo] = useState(null);
+  const [lastUploadedFile, setLastUploadedFile] = useState(null);
   const [extractedText, setExtractedText] = useState("");
   const [chunksPreview, setChunksPreview] = useState([]);
   const [activeGapId, setActiveGapId] = useState(null);
@@ -193,6 +242,17 @@ export default function AdminDocumentsTab({
     [documents]
   );
 
+  const liveQualityWarning = useMemo(() => {
+    if (!extractedText.trim()) return null;
+    if (detectGarbledTextClient(extractedText)) {
+      return (
+        "ตรวจพบข้อความที่มีลักษณะเป็นตัวหนังสือต่างดาวหรือฟอนต์เพี้ยน — " +
+        "หากนำเข้าทั้งแบบนี้ น้อง OVEC จะค้นหาเอกสารฉบับนี้ไม่พบ กรุณากด 'บังคับสกัดใหม่ด้วย Thai OCR' หรือตรวจแก้ข้อความก่อนนำเข้าครับ"
+      );
+    }
+    return null;
+  }, [extractedText]);
+
   const handleQuickAddCategory = async (e) => {
     e.preventDefault();
     if (!quickCatName.trim() || !quickGroupId) return;
@@ -218,13 +278,16 @@ export default function AdminDocumentsTab({
     }
   };
 
-  const handleFileProcess = async (file) => {
+  const handleFileProcess = async (file, overrideForceOcr = null) => {
     if (!file) return;
+    const useForceOcr = overrideForceOcr !== null ? overrideForceOcr : forceOcr;
+    if (overrideForceOcr === true) setForceOcr(true);
+    setLastUploadedFile(file);
     setExtracting(true);
     setNotice(null);
     setStep(1);
     try {
-      const res = await extractPreviewApi(token, file, forceOcr);
+      const res = await extractPreviewApi(token, file, useForceOcr);
       setUploadedInfo(res);
       setIngestionType(res.ingestion_type);
       setFilePath(res.file_path);
@@ -234,12 +297,16 @@ export default function AdminDocumentsTab({
         setTitle(file.name.replace(/\.[^.]+$/, ""));
       }
       setStep(2);
-      setNotice({
-        type: "success",
-        text: res.used_ocr
-          ? `สกัดข้อความด้วย Thai OCR (tha+eng) สำเร็จ (${res.page_count} หน้า) กรุณาตรวจแก้ข้อความก่อนนำเข้า`
-          : `สกัดข้อความจากเอกสารสำเร็จ (${res.page_count} หน้า) พร้อมแสดงตัวอย่างการหั่น Chunk`,
-      });
+      if (res.quality_warning) {
+        setNotice({ type: "warning", text: res.quality_warning });
+      } else {
+        setNotice({
+          type: "success",
+          text: res.used_ocr
+            ? `สกัดข้อความด้วย Thai OCR (tha+eng) สำเร็จ (${res.page_count} หน้า) กรุณาตรวจแก้ข้อความก่อนนำเข้า`
+            : `สกัดข้อความจากเอกสารสำเร็จ (${res.page_count} หน้า) พร้อมแสดงตัวอย่างการหั่น Chunk`,
+        });
+      }
     } catch (err) {
       setNotice({ type: "error", text: err.message });
     } finally {
@@ -261,6 +328,15 @@ export default function AdminDocumentsTab({
         type: "error",
         text: "กรุณากรอกชื่อเอกสาร เลือกหมวดหมู่ และระบุเนื้อหาเอกสารให้ครบถ้วน",
       });
+      return;
+    }
+
+    if (
+      liveQualityWarning &&
+      !window.confirm(
+        "คำเตือน: ระบบตรวจพบว่าข้อความที่สกัดได้มีลักษณะเป็นตัวหนังสือต่างดาว/ฟอนต์เพี้ยน ซึ่งจะทำให้น้อง OVEC ค้นหาเอกสารฉบับนี้ไม่พบ\n\nแนะนำให้กด 'ยกเลิก' แล้วกดปุ่ม 'บังคับสกัดใหม่ด้วย Thai OCR' ก่อนครับ\n\nต้องการยืนยันนำเข้าข้อความนี้ต่อไปหรือไม่?"
+      )
+    ) {
       return;
     }
 
@@ -309,6 +385,7 @@ export default function AdminDocumentsTab({
       setTitle("");
       setReplaceDocId("");
       setUploadedInfo(null);
+      setLastUploadedFile(null);
       setIngestionType("manual");
       setFilePath("manual://draft");
       setExtractedText("");
@@ -640,8 +717,38 @@ export default function AdminDocumentsTab({
                   if (step === 1 && e.target.value.trim()) setStep(2);
                 }}
                 placeholder="อัปโหลดไฟล์ด้านบน หรือพิมพ์/วางเนื้อหาประกาศราชการไทย (รองรับ หมวด / ข้อ / ส่วนที่ / บทเฉพาะกาล)..."
-                className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed focus:border-ovec-maroon focus:ring-2 focus:ring-ovec-maroon/15 focus:outline-none"
+                className={`w-full rounded-xl border px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed focus:ring-2 focus:outline-none ${
+                  liveQualityWarning
+                    ? "border-rose-400 bg-rose-50/40 focus:border-rose-500 focus:ring-rose-200"
+                    : "border-stone-300 focus:border-ovec-maroon focus:ring-ovec-maroon/15"
+                }`}
               />
+
+              {liveQualityWarning && (
+                <div className="mt-2 rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle
+                      className="w-4 h-4 text-rose-600 shrink-0 mt-0.5"
+                      strokeWidth={1.75}
+                    />
+                    <span className="leading-relaxed">{liveQualityWarning}</span>
+                  </div>
+                  {lastUploadedFile && (
+                    <button
+                      type="button"
+                      disabled={extracting}
+                      onClick={() => handleFileProcess(lastUploadedFile, true)}
+                      className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-lg bg-ovec-maroon hover:bg-ovec-dark disabled:bg-stone-300 text-white px-3 py-1.5 text-xs font-semibold transition-colors"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 text-amber-300 ${extracting ? "animate-spin" : ""}`}
+                        strokeWidth={1.75}
+                      />
+                      บังคับสกัดใหม่ด้วย Thai OCR
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Real-Time Structure-Aware Chunk Preview */}
