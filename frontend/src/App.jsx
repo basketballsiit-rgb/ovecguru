@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import AdminConsole from "./components/AdminConsole";
 import ChatInterface from "./components/ChatInterface";
+import FloatingMascot from "./components/FloatingMascot";
 import GlobalHeader, { FONT_LEVELS } from "./components/GlobalHeader";
 import WidgetChat from "./components/WidgetChat";
 import { fetchCategories, fetchGroups } from "./lib/api";
@@ -64,6 +65,8 @@ function MainApp() {
           />
         )}
       </main>
+
+      <FloatingMascot categories={categories} />
     </div>
   );
 }

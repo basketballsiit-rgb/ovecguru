@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -29,6 +29,38 @@ const DEFAULT_GREETING =
   "สวัสดีครับ น้อง OVEC พร้อมช่วยค้นหาคำตอบจากระเบียบ ประกาศ และแนวปฏิบัติของ สอศ. ให้ครับ";
 const DEFAULT_BUBBLE = "มีข้อสงสัยเรื่องระเบียบ ถามน้อง OVEC ได้ครับ";
 
+const QUICK_WIDGET_PRESETS = [
+  {
+    label: "ระบบพัสดุ/การเงิน",
+    name: "ระบบจัดซื้อจัดจ้างและการเงิน",
+    mascotName: "น้อง OVEC พัสดุ",
+    bubblePrompt: "สงสัยระเบียบจัดซื้อจัดจ้าง ถามน้อง OVEC ได้ครับ",
+    greeting:
+      "สวัสดีครับ น้อง OVEC พัสดุ พร้อมช่วยตอบคำถามเกี่ยวกับระเบียบการจัดซื้อจัดจ้าง การบริหารพัสดุ และการเบิกจ่ายครับ",
+    samples:
+      "วงเงินการจัดซื้อจัดจ้างโดยวิธีเฉพาะเจาะจงกำหนดไว้เท่าใด\nการแต่งตั้งคณะกรรมการตรวจรับพัสดุต้องมีกี่คน\nเงื่อนไขการใช้จ่ายเงินรายได้สถานศึกษามีอะไรบ้าง",
+  },
+  {
+    label: "ระบบทะเบียน/รับสมัคร",
+    name: "ระบบงานทะเบียนและรับสมัครนักเรียน",
+    mascotName: "น้อง OVEC ทะเบียน",
+    bubblePrompt: "สอบถามการรับสมัคร ปวช./ปวส. ได้ที่นี่ครับ",
+    greeting:
+      "สวัสดีครับ น้อง OVEC ทะเบียน พร้อมช่วยตอบคำถามเรื่องการรับสมัคร หลักสูตร ปวช./ปวส. และการวัดประเมินผลครับ",
+    samples:
+      "คุณสมบัติผู้สมัครเข้าเรียนระดับ ปวช. และ ปวส. มีอะไรบ้าง\nเกณฑ์การวัดและประเมินผลการเรียนอาชีวศึกษาเป็นอย่างไร\nการขอรับทุนการศึกษาและ กยศ. ต้องทำอย่างไร",
+  },
+  {
+    label: "เว็บไซต์สถานศึกษา",
+    name: "เว็บไซต์สถานศึกษา สอศ.",
+    mascotName: "น้อง OVEC",
+    bubblePrompt: "มีข้อสงสัยเรื่องระเบียบ สอศ. ถามน้อง OVEC ได้ครับ",
+    greeting: DEFAULT_GREETING,
+    samples:
+      "แนวทางการจัดการอาชีวศึกษาระบบทวิภาคีมีเกณฑ์อย่างไร\nหลักเกณฑ์การขอมีหรือเลื่อนวิทยฐานะข้าราชการครู สอศ.\nระเบียบการลาและสวัสดิการข้าราชการครูและบุคลากร",
+  },
+];
+
 export default function AdminWidgetsTab({ token, user, groups = [] }) {
   const isSuperAdmin = user?.role === "super_admin";
   const baseUrl = import.meta.env.BASE_URL || "/";
@@ -53,6 +85,7 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
   const [rateLimit, setRateLimit] = useState(20);
   const [isActive, setIsActive] = useState(true);
   const [saving, setSaving] = useState(false);
+  const nameInputRef = useRef(null);
 
   const loadWidgets = useCallback(async () => {
     setLoading(true);
@@ -128,9 +161,28 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
     setTimeout(() => setCopiedKey(null), 2000);
   };
 
+  const applyPreset = (preset) => {
+    setEditingId(null);
+    setName(preset.name);
+    setMascotName(preset.mascotName);
+    setBubblePrompt(preset.bubblePrompt);
+    setGreetingMessage(preset.greeting);
+    setSamplesText(preset.samples);
+    setNotice(null);
+    nameInputRef.current?.focus();
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim()) {
+      setNotice({
+        type: "error",
+        text: "กรุณากรอก 'ชื่อระบบภายนอกที่จะนำไปติดตั้ง' ก่อนกดสร้างโปรไฟล์ครับ",
+      });
+      nameInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      nameInputRef.current?.focus();
+      return;
+    }
     setSaving(true);
     setNotice(null);
 
@@ -295,6 +347,7 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
         {/* LEFT COLUMN: Create / Edit Widget Profile */}
         <form
           onSubmit={handleSubmit}
+          noValidate
           className="xl:col-span-5 rounded-2xl bg-white border border-stone-200 p-5 shadow-card space-y-3.5"
         >
           <div className="flex items-center justify-between gap-2 pb-2 border-b border-stone-100">
@@ -313,11 +366,28 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
             )}
           </div>
 
+          {isSuperAdmin && !editingId && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium text-stone-500">เติมค่าตัวอย่างด่วน:</span>
+              {QUICK_WIDGET_PRESETS.map((p) => (
+                <button
+                  key={p.label}
+                  type="button"
+                  onClick={() => applyPreset(p)}
+                  className="rounded-md border border-stone-200 bg-ovec-paper hover:border-ovec-maroon/50 hover:text-ovec-maroon px-2 py-0.5 text-[11px] font-medium text-stone-700 transition-colors"
+                >
+                  + {p.label}
+                </button>
+              ))}
+            </div>
+          )}
+
           <div>
             <label className="block text-xs font-medium text-stone-700 mb-1">
               ชื่อระบบภายนอกที่จะนำไปติดตั้ง *
             </label>
             <input
+              ref={nameInputRef}
               type="text"
               required
               disabled={!isSuperAdmin}
@@ -475,8 +545,8 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
 
           <button
             type="submit"
-            disabled={!isSuperAdmin || saving || !name.trim()}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-ovec-maroon hover:bg-ovec-dark disabled:bg-stone-300 text-white py-2.5 px-4 text-sm font-semibold transition-colors"
+            disabled={!isSuperAdmin || saving}
+            className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-ovec-maroon hover:bg-ovec-dark disabled:bg-stone-300 text-white py-2.5 px-4 text-sm font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
           >
             <Plus className="w-4 h-4 text-amber-300" strokeWidth={1.75} />
             {saving
