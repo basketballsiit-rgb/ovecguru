@@ -9,6 +9,7 @@ import {
   FolderTree,
   Lock,
   LogOut,
+  MessageSquareText,
   ShieldCheck,
   Users,
 } from "lucide-react";
@@ -16,6 +17,7 @@ import { fetchMeApi, fetchUsersApi, loginApi } from "../lib/api";
 import AdminApiMonitorTab from "./admin/AdminApiMonitorTab";
 import AdminArchitectureTab from "./admin/AdminArchitectureTab";
 import AdminDocumentsTab from "./admin/AdminDocumentsTab";
+import AdminQueryLogsTab from "./admin/AdminQueryLogsTab";
 import AdminTaxonomyTab from "./admin/AdminTaxonomyTab";
 import AdminUsersTab from "./admin/AdminUsersTab";
 import AdminWidgetsTab from "./admin/AdminWidgetsTab";
@@ -29,6 +31,7 @@ const ROLE_LABELS = {
 
 const SUB_TABS = [
   { id: "documents", label: "คลังเอกสาร & นำเข้าข้อมูล RAG", icon: FileUp },
+  { id: "query_logs", label: "ประวัติคำถาม & สถิติ", icon: MessageSquareText },
   { id: "taxonomy", label: "กลุ่มประเภท & หมวดหมู่เอกสาร", icon: FolderTree },
   { id: "widgets", label: "เชื่อมต่อระบบอื่น (น้อง OVEC)", icon: Code2 },
   { id: "api_monitor", label: "สถานะ & โควตา API", icon: Activity },
@@ -261,6 +264,10 @@ export default function AdminConsole({
           categories={categories}
           onTaxonomyChanged={onTaxonomyChanged}
         />
+      )}
+
+      {subTab === "query_logs" && (
+        <AdminQueryLogsTab token={token} user={user} />
       )}
 
       {subTab === "taxonomy" && (

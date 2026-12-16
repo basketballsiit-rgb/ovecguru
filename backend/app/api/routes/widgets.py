@@ -36,6 +36,7 @@ from app.services.ai_client import (
     is_ai_configured,
     stream_chat_completion,
 )
+from app.services.query_logger import record_chat_query
 from app.services.rag import (
     build_citation_cards,
     build_grounded_messages,
@@ -500,13 +501,17 @@ async def widget_chat_stream(
             detail="โดเมนนี้ไม่ได้รับอนุญาตให้ใช้งาน Widget น้อง OVEC",
         )
 
-    _check_rate_limit(widget.widget_key, _client_ip(request), widget.rate_limit_per_min or 20)
+    req_t0 = time.monotonic()
+    client_ip = _client_ip(request)
+    _check_rate_limit(widget.widget_key, client_ip, widget.rate_limit_per_min or 20)
 
     # Increment usage counter
     widget.total_queries = int(widget.total_queries or 0) + 1
     db.commit()
 
-    set_ai_call_source(f"widget:{widget.name}")
+    widget_source = f"widget:{widget.name}"
+    widget_scope_label = _scope_label_for(widget)
+    set_ai_call_source(widget_source)
 
     # Run hybrid search strictly scoped to the widget's configured group/category
     matched_items, search_note = await hybrid_search_active_chunks(
@@ -555,6 +560,19 @@ async def widget_chat_stream(
             suggested_category=suggested_cat,
             source_widget=widget.name,
         )
+        record_chat_query(
+            question_text=payload.question,
+            answer_text=WIDGET_UNGROUNDED_FALLBACK,
+            source=widget_source,
+            source_origin=candidate_origin or None,
+            client_ip=client_ip,
+            category_name=widget_scope_label,
+            grounded=False,
+            top_score=top_score,
+            cited_titles=[],
+            latency_ms=round((time.monotonic() - req_t0) * 1000),
+            had_error=False,
+        )
 
         async def ungrounded_stream() -> AsyncGenerator[str, None]:
             yield _sse_event(
@@ -586,48 +604,68 @@ async def widget_chat_stream(
     ] or matched_items[:1]
 
     citation_cards = build_citation_cards(db, relevant_items)
+    cited_titles = [str(c.get("title") or "").strip() for c in citation_cards if c.get("title")]
     llm_messages = build_grounded_messages(
         question=payload.question,
         matched_items=relevant_items,
         assistant_name=widget.mascot_name or "น้อง OVEC",
-        system_context=f"{widget.name} ({_scope_label_for(widget)})",
+        system_context=f"{widget.name} ({widget_scope_label})",
     )
 
     async def grounded_stream() -> AsyncGenerator[str, None]:
-        yield _sse_event(
-            "metadata",
-            {
-                "grounded": True,
-                "top_score": top_score,
-                "threshold": min_threshold,
-                "knowledge_gap_logged": False,
-                "citations": citation_cards,
-                "note": search_note,
-            },
-        )
-
-        if not is_ai_configured():
+        answer_parts: List[str] = []
+        had_error = False
+        err_msg: Optional[str] = None
+        try:
             yield _sse_event(
-                "token",
+                "metadata",
                 {
-                    "text": (
-                        "น้อง OVEC พบเอกสารอ้างอิงที่เกี่ยวข้องแล้ว (แสดงด้านล่าง) "
-                        "แต่ยังไม่ได้ตั้งค่า AI_API_KEY จึงยังไม่สามารถสรุปคำตอบผ่าน Cloud LLM API ได้ครับ"
-                    )
+                    "grounded": True,
+                    "top_score": top_score,
+                    "threshold": min_threshold,
+                    "knowledge_gap_logged": False,
+                    "citations": citation_cards,
+                    "note": search_note,
                 },
             )
+
+            if not is_ai_configured():
+                fallback_msg = (
+                    "น้อง OVEC พบเอกสารอ้างอิงที่เกี่ยวข้องแล้ว (แสดงด้านล่าง) "
+                    "แต่ยังไม่ได้ตั้งค่า AI_API_KEY จึงยังไม่สามารถสรุปคำตอบผ่าน Cloud LLM API ได้ครับ"
+                )
+                answer_parts.append(fallback_msg)
+                yield _sse_event("token", {"text": fallback_msg})
+                yield _sse_event("done", {"ok": True})
+                return
+
+            try:
+                async for delta_text in enforce_male_polite_stream(
+                    stream_chat_completion(llm_messages, temperature=0.1)
+                ):
+                    answer_parts.append(delta_text)
+                    yield _sse_event("token", {"text": delta_text})
+            except AIClientError as exc:
+                had_error = True
+                err_msg = str(exc)
+                yield _sse_event("error", {"message": err_msg})
+
             yield _sse_event("done", {"ok": True})
-            return
-
-        try:
-            async for delta_text in enforce_male_polite_stream(
-                stream_chat_completion(llm_messages, temperature=0.1)
-            ):
-                yield _sse_event("token", {"text": delta_text})
-        except AIClientError as exc:
-            yield _sse_event("error", {"message": str(exc)})
-
-        yield _sse_event("done", {"ok": True})
+        finally:
+            record_chat_query(
+                question_text=payload.question,
+                answer_text="".join(answer_parts).strip() or None,
+                source=widget_source,
+                source_origin=candidate_origin or None,
+                client_ip=client_ip,
+                category_name=widget_scope_label,
+                grounded=True,
+                top_score=top_score,
+                cited_titles=cited_titles,
+                latency_ms=round((time.monotonic() - req_t0) * 1000),
+                had_error=had_error,
+                error_message=err_msg,
+            )
 
     return StreamingResponse(
         grounded_stream(),

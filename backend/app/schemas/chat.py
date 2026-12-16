@@ -9,6 +9,7 @@ class ChatStreamRequest(BaseModel):
     group_id: Optional[int] = None
     document_id: Optional[int] = None
     top_k: int = Field(default=5, ge=1, le=12)
+    source: Optional[str] = Field(default="main_chat", max_length=64)
 
 
 class CitationChunk(BaseModel):

@@ -20,6 +20,7 @@ from app.db.session import SessionLocal, engine
 from app.models import (  # noqa: F401
     ApiMonitorSettings,
     ApiUsageLog,
+    ChatQueryLog,
     Document,
     DocumentCategory,
     DocumentChunk,

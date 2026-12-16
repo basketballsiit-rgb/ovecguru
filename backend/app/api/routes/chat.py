@@ -1,15 +1,16 @@
 """Hybrid RAG & Server-Sent Events (SSE) Streaming Chatbot Endpoint (/api/chat/stream)."""
 
 import json
-from typing import AsyncGenerator
+import time
+from typing import AsyncGenerator, List, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_db
-from app.models import DocumentCategory
+from app.models import DocumentCategory, DocumentGroup
 from app.schemas.chat import ChatStreamRequest
 from app.services.ai_client import (
     AIClientError,
@@ -17,6 +18,7 @@ from app.services.ai_client import (
     is_ai_configured,
     stream_chat_completion,
 )
+from app.services.query_logger import extract_client_ip, record_chat_query
 from app.services.rag import (
     build_citation_cards,
     build_grounded_messages,
@@ -42,6 +44,7 @@ def _sse_event(event_name: str, payload: dict) -> str:
 @router.post("/api/chat/stream")
 async def chat_stream(
     payload: ChatStreamRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> StreamingResponse:
     """Hybrid Search (ACTIVE docs only) + Strict Grounding SSE Streaming response.
@@ -52,7 +55,23 @@ async def chat_stream(
       3. `event: error`    -> {"message": "..."} (only if upstream LLM fails)
       4. `event: done`     -> {"ok": true}
     """
-    set_ai_call_source("main_chat")
+    req_t0 = time.monotonic()
+    raw_source = (payload.source or "main_chat").strip().lower()
+    chat_source = "floating_mascot" if raw_source == "floating_mascot" else "main_chat"
+    client_ip = extract_client_ip(request)
+    source_origin = request.headers.get("origin") or request.headers.get("referer") or None
+
+    scope_category_name: Optional[str] = None
+    if payload.category_id is not None:
+        cat = db.get(DocumentCategory, payload.category_id)
+        if cat is not None:
+            scope_category_name = cat.name
+    elif payload.group_id is not None:
+        grp = db.get(DocumentGroup, payload.group_id)
+        if grp is not None:
+            scope_category_name = grp.name
+
+    set_ai_call_source(chat_source)
     matched_items, search_note = await hybrid_search_active_chunks(
         db=db,
         question=payload.question,
@@ -85,16 +104,23 @@ async def chat_stream(
         )
 
     if not is_grounded:
-        suggested_cat = None
-        if payload.category_id is not None:
-            cat = db.get(DocumentCategory, payload.category_id)
-            if cat is not None:
-                suggested_cat = cat.name
-
         gap = record_knowledge_gap(
             db=db,
             question=payload.question,
-            suggested_category=suggested_cat,
+            suggested_category=scope_category_name,
+        )
+        record_chat_query(
+            question_text=payload.question,
+            answer_text=UNGROUNDED_FALLBACK_MESSAGE,
+            source=chat_source,
+            source_origin=source_origin,
+            client_ip=client_ip,
+            category_name=scope_category_name or "ทุกหมวดหมู่",
+            grounded=False,
+            top_score=top_score,
+            cited_titles=[],
+            latency_ms=round((time.monotonic() - req_t0) * 1000),
+            had_error=False,
         )
 
         async def ungrounded_stream() -> AsyncGenerator[str, None]:
@@ -132,43 +158,63 @@ async def chat_stream(
     ] or matched_items[:1]
 
     citation_cards = build_citation_cards(db, relevant_items)
+    cited_titles = [str(c.get("title") or "").strip() for c in citation_cards if c.get("title")]
     llm_messages = build_grounded_messages(payload.question, relevant_items)
 
     async def grounded_stream() -> AsyncGenerator[str, None]:
-        yield _sse_event(
-            "metadata",
-            {
-                "grounded": True,
-                "top_score": top_score,
-                "threshold": min_threshold,
-                "knowledge_gap_logged": False,
-                "citations": citation_cards,
-                "note": search_note,
-            },
-        )
-
-        if not is_ai_configured():
+        answer_parts: List[str] = []
+        had_error = False
+        err_msg: Optional[str] = None
+        try:
             yield _sse_event(
-                "token",
+                "metadata",
                 {
-                    "text": (
-                        "พบเอกสารอ้างอิงที่เกี่ยวข้องแล้ว (แสดงในการ์ดอ้างอิงด้านล่าง) "
-                        "แต่ยังไม่ได้ตั้งค่า AI_API_KEY ในไฟล์ .env จึงยังไม่สามารถสรุปคำตอบผ่าน Cloud LLM API ได้ครับ"
-                    )
+                    "grounded": True,
+                    "top_score": top_score,
+                    "threshold": min_threshold,
+                    "knowledge_gap_logged": False,
+                    "citations": citation_cards,
+                    "note": search_note,
                 },
             )
+
+            if not is_ai_configured():
+                fallback_msg = (
+                    "พบเอกสารอ้างอิงที่เกี่ยวข้องแล้ว (แสดงในการ์ดอ้างอิงด้านล่าง) "
+                    "แต่ยังไม่ได้ตั้งค่า AI_API_KEY ในไฟล์ .env จึงยังไม่สามารถสรุปคำตอบผ่าน Cloud LLM API ได้ครับ"
+                )
+                answer_parts.append(fallback_msg)
+                yield _sse_event("token", {"text": fallback_msg})
+                yield _sse_event("done", {"ok": True})
+                return
+
+            try:
+                async for delta_text in enforce_male_polite_stream(
+                    stream_chat_completion(llm_messages, temperature=0.1)
+                ):
+                    answer_parts.append(delta_text)
+                    yield _sse_event("token", {"text": delta_text})
+            except AIClientError as exc:
+                had_error = True
+                err_msg = str(exc)
+                yield _sse_event("error", {"message": err_msg})
+
             yield _sse_event("done", {"ok": True})
-            return
-
-        try:
-            async for delta_text in enforce_male_polite_stream(
-                stream_chat_completion(llm_messages, temperature=0.1)
-            ):
-                yield _sse_event("token", {"text": delta_text})
-        except AIClientError as exc:
-            yield _sse_event("error", {"message": str(exc)})
-
-        yield _sse_event("done", {"ok": True})
+        finally:
+            record_chat_query(
+                question_text=payload.question,
+                answer_text="".join(answer_parts).strip() or None,
+                source=chat_source,
+                source_origin=source_origin,
+                client_ip=client_ip,
+                category_name=scope_category_name or "ทุกหมวดหมู่",
+                grounded=True,
+                top_score=top_score,
+                cited_titles=cited_titles,
+                latency_ms=round((time.monotonic() - req_t0) * 1000),
+                had_error=had_error,
+                error_message=err_msg,
+            )
 
     return StreamingResponse(
         grounded_stream(),

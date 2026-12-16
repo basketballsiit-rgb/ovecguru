@@ -126,6 +126,7 @@ export default function FloatingMascot({ categories = [] }) {
       await streamChatApi({
         question,
         categoryId: selectedCategoryId ? Number(selectedCategoryId) : null,
+        source: "floating_mascot",
         signal: controller.signal,
         onMetadata: (meta) => {
           setMessages((prev) =>

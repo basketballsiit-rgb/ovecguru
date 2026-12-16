@@ -380,6 +380,86 @@ export async function pruneApiUsageLogsApi(token, olderThanDays = 30) {
 }
 
 // ==============================================================================
+// Admin Question History, FAQ Analytics & CSV Export
+// ==============================================================================
+
+export async function fetchQueryLogsSummaryApi(token, days = 30) {
+  const res = await fetch(
+    apiUrl(`/api/admin/query-logs/summary?days=${encodeURIComponent(days)}`),
+    {
+      headers: authHeaders(token),
+    }
+  );
+  return handleJsonResponse(res, "ไม่สามารถโหลดสถิติคำถามได้");
+}
+
+export async function fetchQueryLogsApi(
+  token,
+  { days = 30, q = "", source = "", status = "", limit = 30, offset = 0 } = {}
+) {
+  const params = new URLSearchParams();
+  params.set("days", String(days));
+  params.set("limit", String(limit));
+  params.set("offset", String(offset));
+  if (q && q.trim()) params.set("q", q.trim());
+  if (source) params.set("source", source);
+  if (status) params.set("status", status);
+  const res = await fetch(apiUrl(`/api/admin/query-logs?${params.toString()}`), {
+    headers: authHeaders(token),
+  });
+  return handleJsonResponse(res, "ไม่สามารถโหลดรายการประวัติคำถามได้");
+}
+
+export async function exportQueryLogsCsvApi(
+  token,
+  { days = 30, q = "", source = "", status = "" } = {}
+) {
+  const params = new URLSearchParams();
+  params.set("days", String(days));
+  if (q && q.trim()) params.set("q", q.trim());
+  if (source) params.set("source", source);
+  if (status) params.set("status", status);
+  const res = await fetch(apiUrl(`/api/admin/query-logs/export?${params.toString()}`), {
+    headers: authHeaders(token),
+  });
+  if (!res.ok) {
+    return handleJsonResponse(res, "ไม่สามารถส่งออกไฟล์ CSV ได้");
+  }
+  const blob = await res.blob();
+  const disp = res.headers.get("content-disposition") || "";
+  const match = disp.match(/filename="([^"]+)"/i);
+  const filename = match ? match[1] : "ovec_guide_questions.csv";
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
+  return { filename };
+}
+
+export async function deleteQueryLogApi(token, logId) {
+  const res = await fetch(apiUrl(`/api/admin/query-logs/${logId}`), {
+    method: "DELETE",
+    headers: authHeaders(token),
+  });
+  return handleJsonResponse(res, "ไม่สามารถลบรายการประวัติคำถามได้");
+}
+
+export async function pruneQueryLogsApi(token, olderThanDays = 90) {
+  const res = await fetch(
+    apiUrl(`/api/admin/query-logs?older_than_days=${encodeURIComponent(olderThanDays)}`),
+    {
+      method: "DELETE",
+      headers: authHeaders(token),
+    }
+  );
+  return handleJsonResponse(res, "ไม่สามารถล้างประวัติคำถามเก่าได้");
+}
+
+// ==============================================================================
 // Embeddable Mascot Widgets ('น้อง OVEC') — Admin CRUD & Public Runtime
 // ==============================================================================
 
@@ -523,6 +603,7 @@ export async function streamChatApi({
   question,
   categoryId = null,
   documentId = null,
+  source = "main_chat",
   topK = 5,
   signal,
   onMetadata,
@@ -537,6 +618,7 @@ export async function streamChatApi({
       question,
       category_id: categoryId,
       document_id: documentId,
+      source,
       top_k: topK,
     }),
     signal,
