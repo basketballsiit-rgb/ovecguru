@@ -341,7 +341,7 @@ def update_ai_config(
 async def test_ai_config(_admin: User = Depends(super_admin_only)) -> dict:
     """Test the configured Cloud AI API by requesting a single test embedding."""
     try:
-        vectors = await create_embeddings(["ทดสอบการเชื่อมต่อ OVEC GURU Cloud AI API"])
+        vectors = await create_embeddings(["ทดสอบการเชื่อมต่อ OVEC GUIDE Cloud AI API"])
         dim = len(vectors[0]) if vectors else 0
         return {
             "ok": True,

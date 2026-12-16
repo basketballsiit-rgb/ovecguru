@@ -506,7 +506,7 @@ export default function ChatInterface({ categories = [], categoriesLoading = fal
                       <img
                         src={avatarSrc}
                         onError={() => setAvatarSrc(`${baseUrl}assets/ovec-logo.svg`)}
-                        alt="OVEC GURU"
+                        alt="OVEC GUIDE"
                         className="w-full h-full object-cover rounded-full"
                       />
                     </div>

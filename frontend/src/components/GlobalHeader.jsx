@@ -39,7 +39,7 @@ export default function GlobalHeader({
 
             <div className="min-w-0">
               <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-white leading-tight truncate">
-                OVEC GURU
+                OVEC GUIDE
               </h1>
               <p className="text-xs sm:text-sm text-rose-100/85 leading-snug truncate">
                 ระบบสืบค้นคลังความรู้ สำนักงานคณะกรรมการการอาชีวศึกษา

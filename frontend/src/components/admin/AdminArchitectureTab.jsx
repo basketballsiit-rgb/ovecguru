@@ -503,7 +503,7 @@ export default function AdminArchitectureTab({ token, user }) {
       <div className="rounded-2xl bg-white border border-stone-200 p-5 shadow-card space-y-4">
         <div>
           <h3 className="text-base font-bold text-stone-900">
-            แผนผังโต้ตอบโครงสร้างระบบ RAG 5 ส่วนประกอบของ OVEC GURU
+            แผนผังโต้ตอบโครงสร้างระบบ RAG 5 ส่วนประกอบของ OVEC GUIDE
           </h3>
           <p className="text-xs text-stone-500 mt-0.5">
             คลิกที่แต่ละส่วนประกอบเพื่อดูรายละเอียดการทำงานและข้อกำหนดด้านโครงสร้างพื้นฐาน
@@ -582,7 +582,7 @@ export default function AdminArchitectureTab({ token, user }) {
       {/* 6 Best Practice Cards */}
       <div>
         <h3 className="text-base font-semibold text-stone-900 mb-3">
-          แนวปฏิบัติสำคัญ 6 ข้อของสถาปัตยกรรม OVEC GURU
+          แนวปฏิบัติสำคัญ 6 ข้อของสถาปัตยกรรม OVEC GUIDE
         </h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {BEST_PRACTICES.map((bp, idx) => {

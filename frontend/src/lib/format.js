@@ -24,7 +24,7 @@ export function formatThaiDate(isoDate) {
 }
 
 export function buildLineShareText({ question, answer, citation }) {
-  const lines = ["📌 สรุปข้อมูลจาก OVEC GURU (สอศ.)"];
+  const lines = ["📌 สรุปข้อมูลจาก OVEC GUIDE (สอศ.)"];
   if (question) {
     lines.push(`❓ คำถาม: ${question}`);
   }

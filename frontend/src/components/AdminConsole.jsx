@@ -117,7 +117,7 @@ export default function AdminConsole({
                   RAG Console Authentication
                 </div>
                 <h2 className="text-lg font-semibold text-stone-900">
-                  เข้าสู่ระบบผู้ดูแล OVEC GURU
+                  เข้าสู่ระบบผู้ดูแล OVEC GUIDE
                 </h2>
               </div>
             </div>

@@ -22,7 +22,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title=settings.APP_NAME,
-    description="OVEC GURU Intelligent Chatbot API for Office of the Vocational Education Commission",
+    description="OVEC GUIDE Intelligent Chatbot API for Office of the Vocational Education Commission",
     version="0.2.0",
     lifespan=lifespan,
 )

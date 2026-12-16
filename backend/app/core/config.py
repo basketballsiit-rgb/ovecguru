@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     )
 
     # Application
-    APP_NAME: str = "OVEC GURU"
+    APP_NAME: str = "OVEC GUIDE"
     APP_ENV: str = "production"
     APP_DEBUG: bool = False
     BACKEND_HOST: str = "127.0.0.1"
