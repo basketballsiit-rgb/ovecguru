@@ -20,6 +20,7 @@ from app.services.ai_client import (
 from app.services.rag import (
     build_citation_cards,
     build_grounded_messages,
+    enforce_male_polite_stream,
     hybrid_search_active_chunks,
     record_knowledge_gap,
 )
@@ -152,7 +153,7 @@ async def chat_stream(
                 {
                     "text": (
                         "พบเอกสารอ้างอิงที่เกี่ยวข้องแล้ว (แสดงในการ์ดอ้างอิงด้านล่าง) "
-                        "แต่ยังไม่ได้ตั้งค่า AI_API_KEY ในไฟล์ .env จึงยังไม่สามารถสรุปคำตอบผ่าน Cloud LLM API ได้"
+                        "แต่ยังไม่ได้ตั้งค่า AI_API_KEY ในไฟล์ .env จึงยังไม่สามารถสรุปคำตอบผ่าน Cloud LLM API ได้ครับ"
                     )
                 },
             )
@@ -160,7 +161,9 @@ async def chat_stream(
             return
 
         try:
-            async for delta_text in stream_chat_completion(llm_messages, temperature=0.1):
+            async for delta_text in enforce_male_polite_stream(
+                stream_chat_completion(llm_messages, temperature=0.1)
+            ):
                 yield _sse_event("token", {"text": delta_text})
         except AIClientError as exc:
             yield _sse_event("error", {"message": str(exc)})

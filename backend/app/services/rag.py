@@ -6,7 +6,7 @@ import math
 import re
 from collections import defaultdict
 from datetime import date
-from typing import Dict, List, Optional, Tuple
+from typing import AsyncGenerator, Dict, List, Optional, Tuple
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
@@ -90,8 +90,69 @@ STRICT_GROUNDING_SYSTEM_PROMPT = """คุณคือ "น้อง OVEC" ผ�
 2. ผู้ถามอาจใช้ภาษาพูดหรือคำที่ไม่ตรงกับศัพท์ราชการในเอกสารโดยตรง (เช่น ถามว่า "เรียนออนไลน์" แทน "การศึกษาทางไกล" หรือ "ซื้อของ" แทน "การจัดซื้อจัดจ้าง") ให้คุณตีความเจตนาและเชื่อมโยงคำตอบจากเนื้อหาที่มีความหมายใกล้เคียงในเอกสารอ้างอิงมาอธิบายให้เข้าใจง่าย
 3. หากเอกสารมีเนื้อหาที่ใกล้เคียงหรือเกี่ยวข้องบางส่วนกับคำถาม ให้สรุปหลักเกณฑ์ที่เกี่ยวข้องจากเอกสารพร้อมระบุให้ชัดเจนว่าเอกสารครอบคลุมในประเด็นใดบ้าง และส่วนใดที่เอกสารไม่ได้ระบุไว้
 4. ระบุชื่อประกาศ/เอกสาร และหมวด/ข้อที่ใช้อ้างอิงให้ชัดเจนในคำตอบเสมอ หากเอกสารมีหลายฉบับให้ยึดถือฉบับที่มี "วันที่บังคับใช้ล่าสุด" เป็นหลัก
-5. ใช้ภาษาไทยที่เป็นทางการ สุภาพ เป็นมิตร กระชับ อ่านง่าย และจัดโครงสร้างเป็นข้อ ๆ เมื่อเหมาะสม
+5. ใช้ภาษาไทยที่เป็นทางการ สุภาพ เป็นมิตร กระชับ อ่านง่าย และจัดโครงสร้างเป็นข้อ ๆ เมื่อเหมาะสม โดยต้องใช้คำลงท้ายสุภาพว่า "ครับ" หรือ "นะครับ" เท่านั้น (เช่น สวัสดีครับ, ยินดีให้บริการครับ, มีรายละเอียดดังนี้ครับ) ห้ามใช้คำลงท้ายว่า "ค่ะ", "คะ", "นะคะ" หรือ "เจ้าค่ะ" โดยเด็ดขาด
 6. ทุกครั้งที่ระบุวันที่ ให้ใช้รูปแบบ "วันที่ เดือน ปี พ.ศ." ภาษาไทยเสมอ (เช่น 7 ตุลาคม 2569) ห้ามใช้รูปแบบ ค.ศ. YYYY-MM-DD"""
+
+
+# Safety-net patterns to guarantee "น้อง OVEC" NEVER emits female polite particles (ค่ะ/คะ/นะคะ)
+# while strictly preserving real Thai words like คะแนน, คณะ, คณะกรรมการ, คาดคะเน, ค่าธรรมเนียม.
+_SLASH_PARTICLE_RE = re.compile(r"(?:ครับ\s*/\s*ค่?ะ|ค่?ะ\s*/\s*ครับ|ครับ\s*/\s*ครับ)")
+_JAO_KHA_TONE_RE = re.compile(r"เจ้าค่ะ")
+_NA_KHA_TONE_RE = re.compile(r"นะค่ะ")
+_KHA_TONE_RE = re.compile(r"ค่ะ")
+_NA_KHA_INNER_RE = re.compile(r"นะคะ(?=[^ก-๛])")
+_NA_KHA_FINAL_RE = re.compile(r"นะคะ(?=$|[^ก-๛])")
+_JAO_KHA_INNER_RE = re.compile(r"เจ้าคะ(?=[^ก-๛])")
+_JAO_KHA_FINAL_RE = re.compile(r"เจ้าคะ(?=$|[^ก-๛])")
+_KHA_WORD_PREFIX = (
+    r"(สวัสดี|ขอบคุณ|ขออภัย|ยินดีให้บริการ|ยินดี|ดังนี้|ไหม|มั้ย|หรือ|หรอ|สิ|ซิ|ล่ะ|ละ|"
+    r"บ้าง|อย่างไร|ยังไง|อะไร|เท่าไร|เท่าไหร่|ได้|นี้|นั้น|เลย)"
+)
+_KHA_ENDING_INNER_RE = re.compile(rf"{_KHA_WORD_PREFIX}\s*คะ(?=[^ก-๛])")
+_KHA_ENDING_FINAL_RE = re.compile(rf"{_KHA_WORD_PREFIX}\s*คะ(?=$|[^ก-๛])")
+_STREAM_HOLDBACK_CHARS = 18
+
+
+def normalize_male_polite_text(text: str, is_final: bool = True) -> str:
+    """Convert any stray Thai female polite particles (ค่ะ/นะคะ/ไหมคะ) to 'ครับ' safely.
+
+    When `is_final=False` (mid-stream), requires an explicit non-Thai character after `คะ`
+    so split words like `ได้คะ` + `แนน` (`ได้คะแนน`) are never rewritten prematurely.
+    """
+    if not text:
+        return ""
+    out = _SLASH_PARTICLE_RE.sub("ครับ", text)
+    out = _JAO_KHA_TONE_RE.sub("ครับ", out)
+    out = _NA_KHA_TONE_RE.sub("นะครับ", out)
+    out = (_NA_KHA_FINAL_RE if is_final else _NA_KHA_INNER_RE).sub("นะครับ", out)
+    out = (_JAO_KHA_FINAL_RE if is_final else _JAO_KHA_INNER_RE).sub("ครับ", out)
+    out = _KHA_TONE_RE.sub("ครับ", out)
+    out = (_KHA_ENDING_FINAL_RE if is_final else _KHA_ENDING_INNER_RE).sub(r"\1ครับ", out)
+    # Collapse accidental duplicates like "ครับครับ" or "ครับ/ครับ"
+    out = re.sub(r"ครับ\s*/\s*ครับ", "ครับ", out)
+    out = re.sub(r"ครับ\s*ครับ", "ครับ", out)
+    return out
+
+
+async def enforce_male_polite_stream(
+    token_stream: AsyncGenerator[str, None],
+) -> AsyncGenerator[str, None]:
+    """Low-latency SSE stream filter ensuring 'น้อง OVEC' always uses 'ครับ' even across token splits."""
+    buffer = ""
+    async for chunk in token_stream:
+        if not chunk:
+            continue
+        buffer += chunk
+        buffer = normalize_male_polite_text(buffer, is_final=False)
+        if len(buffer) > _STREAM_HOLDBACK_CHARS:
+            emit_len = len(buffer) - _STREAM_HOLDBACK_CHARS
+            yield buffer[:emit_len]
+            buffer = buffer[emit_len:]
+
+    if buffer:
+        final_out = normalize_male_polite_text(buffer, is_final=True)
+        if final_out:
+            yield final_out
 
 
 def _extract_keywords(question: str) -> List[str]:
@@ -440,7 +501,8 @@ def build_grounded_messages(
         "ข้อมูลเอกสารอ้างอิง สอศ.:\n\n"
         + "\n\n---\n\n".join(context_blocks)
         + f"\n\n---\n\nคำถาม: {question}\n"
-        "ตอบอย่างกระชับ ชัดเจน จากเอกสารด้านบนเท่านั้น พร้อมระบุชื่อประกาศและหมวด/ข้อที่อ้างอิง"
+        "ตอบอย่างกระชับ ชัดเจน จากเอกสารด้านบนเท่านั้น พร้อมระบุชื่อประกาศและหมวด/ข้อที่อ้างอิง "
+        "โดยใช้คำลงท้ายสุภาพว่า \"ครับ\" เท่านั้น ห้ามใช้ \"ค่ะ\" หรือ \"คะ\""
     )
 
     return [
