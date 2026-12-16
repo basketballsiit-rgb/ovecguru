@@ -5,8 +5,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.api.routes import admin_users, auth, categories, chat, documents
+from app.api.routes import admin_users, auth, categories, chat, documents, widgets
 from app.core.config import settings
+from app.db.init_db import ensure_runtime_schema
 from app.db.session import get_db
 from app.services.ai_client import get_live_ai_config, is_ai_configured
 
@@ -16,6 +17,10 @@ async def lifespan(_app: FastAPI):
     try:
         settings.ensure_storage_dirs()
     except OSError:
+        pass
+    try:
+        ensure_runtime_schema()
+    except Exception:
         pass
     yield
 
@@ -41,6 +46,7 @@ app.include_router(admin_users.router)
 app.include_router(categories.router)
 app.include_router(documents.router)
 app.include_router(chat.router)
+app.include_router(widgets.router)
 
 
 @app.get("/api/health", tags=["System"])

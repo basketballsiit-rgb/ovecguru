@@ -315,6 +315,142 @@ export async function testAiConfigApi(token) {
 }
 
 // ==============================================================================
+// Embeddable Mascot Widgets ('น้อง OVEC') — Admin CRUD & Public Runtime
+// ==============================================================================
+
+export async function fetchAdminWidgetsApi(token) {
+  const res = await fetch(apiUrl("/api/admin/widgets"), {
+    headers: authHeaders(token),
+  });
+  return handleJsonResponse(res, "ไม่สามารถโหลดรายการ Widget ได้");
+}
+
+export async function createWidgetApi(token, payload) {
+  const res = await fetch(apiUrl("/api/admin/widgets"), {
+    method: "POST",
+    headers: authHeaders(token, { "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  return handleJsonResponse(res, "ไม่สามารถสร้างโปรไฟล์ Widget ได้");
+}
+
+export async function updateWidgetApi(token, widgetId, payload) {
+  const res = await fetch(apiUrl(`/api/admin/widgets/${widgetId}`), {
+    method: "PATCH",
+    headers: authHeaders(token, { "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  return handleJsonResponse(res, "ไม่สามารถแก้ไขโปรไฟล์ Widget ได้");
+}
+
+export async function rotateWidgetKeyApi(token, widgetId) {
+  const res = await fetch(apiUrl(`/api/admin/widgets/${widgetId}/rotate-key`), {
+    method: "POST",
+    headers: authHeaders(token),
+  });
+  return handleJsonResponse(res, "ไม่สามารถสร้าง Widget Key ใหม่ได้");
+}
+
+export async function deleteWidgetApi(token, widgetId) {
+  const res = await fetch(apiUrl(`/api/admin/widgets/${widgetId}`), {
+    method: "DELETE",
+    headers: authHeaders(token),
+  });
+  return handleJsonResponse(res, "ไม่สามารถลบโปรไฟล์ Widget ได้");
+}
+
+export async function fetchPublicWidgetConfigApi(widgetKey, parentOrigin = "") {
+  const qs = parentOrigin ? `?parent_origin=${encodeURIComponent(parentOrigin)}` : "";
+  const res = await fetch(apiUrl(`/api/widget/config/${encodeURIComponent(widgetKey)}${qs}`));
+  return handleJsonResponse(res, "ไม่สามารถโหลดข้อมูลผู้ช่วย น้อง OVEC ได้");
+}
+
+export async function streamWidgetChatApi({
+  widgetKey,
+  question,
+  documentId = null,
+  parentOrigin = "",
+  topK = 5,
+  signal,
+  onMetadata,
+  onToken,
+  onError,
+  onDone,
+}) {
+  const res = await fetch(apiUrl("/api/widget/chat/stream"), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(parentOrigin ? { "X-Widget-Origin": parentOrigin } : {}),
+    },
+    body: JSON.stringify({
+      widget_key: widgetKey,
+      question,
+      document_id: documentId,
+      parent_origin: parentOrigin || undefined,
+      top_k: topK,
+    }),
+    signal,
+  });
+
+  if (!res.ok) {
+    let message = "ไม่สามารถเชื่อมต่อผู้ช่วย น้อง OVEC ได้";
+    try {
+      const err = await res.json();
+      if (err.detail) message = err.detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(message);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+
+    const blocks = buffer.split(/\r?\n\r?\n/);
+    buffer = blocks.pop() || "";
+
+    for (const block of blocks) {
+      const lines = block.split(/\r?\n/);
+      let eventName = "message";
+      const dataLines = [];
+
+      for (const line of lines) {
+        if (line.startsWith("event:")) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          dataLines.push(line.slice(5).trim());
+        }
+      }
+
+      if (!dataLines.length) continue;
+      let payload;
+      try {
+        payload = JSON.parse(dataLines.join("\n"));
+      } catch {
+        continue;
+      }
+
+      if (eventName === "metadata") {
+        onMetadata?.(payload);
+      } else if (eventName === "token") {
+        onToken?.(payload.text || "");
+      } else if (eventName === "error") {
+        onError?.(payload.message || "เกิดข้อผิดพลาดระหว่างสร้างคำตอบ");
+      } else if (eventName === "done") {
+        onDone?.(payload);
+      }
+    }
+  }
+}
+
+// ==============================================================================
 // Chatbot SSE Streaming
 // ==============================================================================
 

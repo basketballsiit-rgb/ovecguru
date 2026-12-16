@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import AdminConsole from "./components/AdminConsole";
 import ChatInterface from "./components/ChatInterface";
 import GlobalHeader, { FONT_LEVELS } from "./components/GlobalHeader";
+import WidgetChat from "./components/WidgetChat";
 import { fetchCategories, fetchGroups } from "./lib/api";
 
-export default function App() {
+function MainApp() {
   const [activeTab, setActiveTab] = useState("chat");
   const [fontScaleIndex, setFontScaleIndex] = useState(() => {
     const saved = Number(localStorage.getItem("ovec_guru_font_scale_idx"));
@@ -65,4 +66,18 @@ export default function App() {
       </main>
     </div>
   );
+}
+
+export default function App() {
+  const searchParams =
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+  const isWidgetMode = searchParams?.get("mode") === "widget";
+  const widgetKey = searchParams?.get("key") || "";
+  const parentOrigin = searchParams?.get("parent_origin") || "";
+
+  if (isWidgetMode && widgetKey) {
+    return <WidgetChat widgetKey={widgetKey} parentOrigin={parentOrigin} />;
+  }
+
+  return <MainApp />;
 }

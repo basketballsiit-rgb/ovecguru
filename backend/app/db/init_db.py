@@ -4,11 +4,12 @@ Usage (from `backend/` directory):
     python -m app.db.init_db
 """
 
+import json
 import logging
 from typing import Dict, List, Tuple
 
 import bcrypt
-from sqlalchemy import select, text
+from sqlalchemy import func, inspect, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -26,6 +27,7 @@ from app.models import (  # noqa: F401
     User,
     UserRole,
     UserStatus,
+    WidgetClient,
 )
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -207,18 +209,70 @@ def seed_primary_super_admin(db: Session) -> None:
     logger.info("Bootstrapped Primary Super Admin account: %s", user.email)
 
 
+def ensure_incremental_columns() -> None:
+    """Safely add newly introduced columns on existing databases (both SQLite and PostgreSQL)."""
+    try:
+        insp = inspect(engine)
+        if insp.has_table("knowledge_gaps"):
+            cols = {c["name"] for c in insp.get_columns("knowledge_gaps")}
+            if "source_widget" not in cols:
+                with engine.begin() as conn:
+                    conn.execute(
+                        text("ALTER TABLE knowledge_gaps ADD COLUMN source_widget VARCHAR(255)")
+                    )
+                logger.info("Added column knowledge_gaps.source_widget.")
+    except Exception as exc:
+        logger.warning("Incremental column check skipped: %s", exc)
+
+
+def seed_default_widget(db: Session) -> None:
+    """Create one ready-to-use default 'น้อง OVEC' widget if none exist yet."""
+    count = db.scalar(select(func.count(WidgetClient.id))) or 0
+    if count > 0:
+        return
+    default_samples = [
+        "แนวทางการจัดการอาชีวศึกษาระบบทวิภาคีมีเกณฑ์อย่างไร",
+        "ระเบียบการจัดซื้อจัดจ้างและบริหารพัสดุภาครัฐกำหนดไว้อย่างไร",
+        "เกณฑ์การวัดและประเมินผลการเรียนระดับ ปวช. ปวส. เป็นอย่างไร",
+    ]
+    widget = WidgetClient(
+        name="เว็บไซต์หลัก / ระบบทั่วไป สอศ.",
+        mascot_name="น้อง OVEC",
+        greeting_message="สวัสดีครับ น้อง OVEC พร้อมช่วยค้นหาคำตอบจากระเบียบ ประกาศ และแนวปฏิบัติของ สอศ. ให้ครับ",
+        bubble_prompt="มีข้อสงสัยเรื่องระเบียบ ถามน้อง OVEC ได้ครับ",
+        sample_questions=json.dumps(default_samples, ensure_ascii=False),
+        allowed_origins="*",
+        position="bottom-right",
+        rate_limit_per_min=20,
+        is_active=True,
+    )
+    db.add(widget)
+    db.commit()
+    logger.info("Seeded default 'น้อง OVEC' embeddable widget (%s).", widget.widget_key)
+
+
+def ensure_runtime_schema() -> None:
+    """Idempotent startup hook so new tables/columns auto-initialize even without re-running init_db."""
+    Base.metadata.create_all(bind=engine)
+    ensure_incremental_columns()
+    with SessionLocal() as db:
+        seed_default_widget(db)
+
+
 def init_db() -> None:
     """Run full database initialization (pgvector, tables, and default seed data)."""
-    logger.info("Initializing OVEC GURU database...")
+    logger.info("Initializing OVEC GUIDE database...")
     enable_pgvector_extension()
     create_tables()
+    ensure_incremental_columns()
 
     with SessionLocal() as db:
         seed_governance_policy(db)
         seed_document_taxonomy(db)
         seed_primary_super_admin(db)
+        seed_default_widget(db)
 
-    logger.info("OVEC GURU database initialization completed successfully.")
+    logger.info("OVEC GUIDE database initialization completed successfully.")
 
 
 if __name__ == "__main__":

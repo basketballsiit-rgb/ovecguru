@@ -24,6 +24,7 @@ class KnowledgeGap(Base):
     question_text: Mapped[str] = mapped_column(Text, nullable=False)
     asked_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     suggested_category: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    source_widget: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     status: Mapped[KnowledgeGapStatus] = mapped_column(
         SAEnum(
             KnowledgeGapStatus,

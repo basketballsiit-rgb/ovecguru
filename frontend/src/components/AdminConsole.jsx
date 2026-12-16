@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   AlertCircle,
+  Code2,
   Cpu,
   Crown,
   FileUp,
@@ -15,6 +16,7 @@ import AdminArchitectureTab from "./admin/AdminArchitectureTab";
 import AdminDocumentsTab from "./admin/AdminDocumentsTab";
 import AdminTaxonomyTab from "./admin/AdminTaxonomyTab";
 import AdminUsersTab from "./admin/AdminUsersTab";
+import AdminWidgetsTab from "./admin/AdminWidgetsTab";
 
 const ROLE_LABELS = {
   super_admin: "ผู้ดูแลระบบสูงสุด (Super Admin)",
@@ -26,6 +28,7 @@ const ROLE_LABELS = {
 const SUB_TABS = [
   { id: "documents", label: "คลังเอกสาร & นำเข้าข้อมูล RAG", icon: FileUp },
   { id: "taxonomy", label: "กลุ่มประเภท & หมวดหมู่เอกสาร", icon: FolderTree },
+  { id: "widgets", label: "เชื่อมต่อระบบอื่น (น้อง OVEC)", icon: Code2 },
   { id: "users", label: "จัดการผู้ใช้งาน & สิทธิ์ผู้ดูแลสูงสุด", icon: Users },
   { id: "architecture", label: "สถาปัตยกรรมระบบ", icon: Cpu },
 ];
@@ -265,6 +268,14 @@ export default function AdminConsole({
           groups={groups}
           categories={categories}
           onTaxonomyChanged={onTaxonomyChanged}
+        />
+      )}
+
+      {subTab === "widgets" && (
+        <AdminWidgetsTab
+          token={token}
+          user={user}
+          groups={groups}
         />
       )}
 

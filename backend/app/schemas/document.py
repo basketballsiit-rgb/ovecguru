@@ -113,6 +113,7 @@ class KnowledgeGapResponse(BaseModel):
     question_text: str
     asked_count: int
     suggested_category: Optional[str] = None
+    source_widget: Optional[str] = None
     status: KnowledgeGapStatus
     updated_at: datetime
 

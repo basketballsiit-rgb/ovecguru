@@ -11,6 +11,7 @@ from app.models.document import (
 from app.models.governance import GovernancePolicy
 from app.models.knowledge_gap import KnowledgeGap, KnowledgeGapStatus
 from app.models.user import User, UserRole, UserStatus
+from app.models.widget import WidgetClient
 
 __all__ = [
     "User",
@@ -25,4 +26,5 @@ __all__ = [
     "DocumentChunk",
     "KnowledgeGap",
     "KnowledgeGapStatus",
+    "WidgetClient",
 ]

@@ -43,7 +43,8 @@ const SAMPLE_QUESTIONS = [
 
 export default function ChatInterface({ categories = [], categoriesLoading = false }) {
   const baseUrl = import.meta.env.BASE_URL || "/";
-  const [avatarSrc, setAvatarSrc] = useState(`${baseUrl}assets/ovec-logo.png`);
+  const mascotFullSrc = `${baseUrl}assets/ovec-mascot.png`;
+  const [avatarSrc, setAvatarSrc] = useState(`${baseUrl}assets/ovec-mascot-avatar.png`);
   const [selectedCategoryId, setSelectedCategoryId] = useState(null);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
@@ -422,17 +423,27 @@ export default function ChatInterface({ categories = [], categoriesLoading = fal
               /* Calm Archival Reference Desk Empty State */
               <div className="py-2 sm:py-6 space-y-6">
                 <div className="rounded-2xl bg-white border border-stone-200 border-t-[3px] border-t-ovec-gold shadow-card p-6 sm:p-8">
-                  <div className="max-w-2xl">
-                    <div className="text-xs font-medium text-ovec-maroon mb-2">
-                      คลังระเบียบและแนวปฏิบัติ สำนักงานคณะกรรมการการอาชีวศึกษา
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
+                    <div className="max-w-2xl">
+                      <div className="text-xs font-medium text-ovec-maroon mb-2">
+                        น้อง OVEC · ผู้ช่วยสืบค้นคลังระเบียบและแนวปฏิบัติ สอศ.
+                      </div>
+                      <h2 className="text-2xl sm:text-3xl font-semibold text-stone-900 leading-snug">
+                        ค้นหาข้อมูลได้ไว ตอบได้ครบ จบในที่เดียว
+                      </h2>
+                      <p className="mt-3 text-sm sm:text-base text-stone-600 leading-relaxed">
+                        สอบถามระเบียบ ประกาศ หลักสูตร งานบุคคล การเงินพัสดุ และกิจการนักเรียนนักศึกษาของ สอศ.
+                        ระบบสืบค้นเฉพาะเอกสารที่บังคับใช้ล่าสุด พร้อมระบุหมวด ข้อ และไฮไลต์ต้นฉบับให้ตรวจสอบได้ทันที
+                      </p>
                     </div>
-                    <h2 className="text-2xl sm:text-3xl font-semibold text-stone-900 leading-snug">
-                      ค้นหาข้อมูลได้ไว ตอบได้ครบ จบในที่เดียว
-                    </h2>
-                    <p className="mt-3 text-sm sm:text-base text-stone-600 leading-relaxed">
-                      สอบถามระเบียบ ประกาศ หลักสูตร งานบุคคล การเงินพัสดุ และกิจการนักเรียนนักศึกษาของ สอศ.
-                      ระบบสืบค้นเฉพาะเอกสารที่บังคับใช้ล่าสุด พร้อมระบุหมวด ข้อ และไฮไลต์ต้นฉบับให้ตรวจสอบได้ทันที
-                    </p>
+
+                    <div className="shrink-0 self-center sm:self-auto flex flex-col items-center">
+                      <img
+                        src={mascotFullSrc}
+                        alt="น้อง OVEC ผู้ช่วยอัจฉริยะ สอศ."
+                        className="w-24 sm:w-28 h-auto select-none drop-shadow-sm"
+                      />
+                    </div>
                   </div>
 
                   {/* 4 User Group Sample Prompts */}
@@ -502,12 +513,12 @@ export default function ChatInterface({ categories = [], categoriesLoading = fal
 
                 return (
                   <div key={msg.id} className="flex items-start gap-3">
-                    <div className="shrink-0 w-9 h-9 rounded-full bg-white border border-stone-200 p-0.5 shadow-sm mt-0.5 overflow-hidden flex items-center justify-center">
+                    <div className="shrink-0 w-10 h-10 rounded-full bg-white border border-stone-200 p-0.5 shadow-sm mt-0.5 overflow-hidden flex items-center justify-center">
                       <img
                         src={avatarSrc}
-                        onError={() => setAvatarSrc(`${baseUrl}assets/ovec-logo.svg`)}
-                        alt="OVEC GUIDE"
-                        className="w-full h-full object-cover rounded-full"
+                        onError={() => setAvatarSrc(`${baseUrl}assets/ovec-logo.png`)}
+                        alt="น้อง OVEC"
+                        className="w-full h-full object-contain"
                       />
                     </div>
 
@@ -640,7 +651,7 @@ export default function ChatInterface({ categories = [], categoriesLoading = fal
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
-                placeholder="พิมพ์คำถามเกี่ยวกับระเบียบ หลักสูตร หรือแนวปฏิบัติ สอศ."
+                placeholder="พิมพ์คำถามถึงน้อง OVEC เกี่ยวกับระเบียบ หลักสูตร หรือแนวปฏิบัติ สอศ."
                 className="flex-1 resize-none bg-transparent border-0 focus:outline-none focus:ring-0 text-base text-stone-800 placeholder:text-stone-400 py-2 px-1.5 max-h-36"
               />
 

@@ -83,14 +83,14 @@ def _format_thai_date(d: Optional[date]) -> str:
     return f"{d.day} {THAI_MONTHS_FULL[d.month]} {d.year + 543}"
 
 
-STRICT_GROUNDING_SYSTEM_PROMPT = """คุณคือ "OVEC GUIDE" ผู้ช่วยอัจฉริยะด้านระเบียบ กฎหมาย หลักสูตร และแนวปฏิบัติของสำนักงานคณะกรรมการการอาชีวศึกษา (สอศ.)
+STRICT_GROUNDING_SYSTEM_PROMPT = """คุณคือ "น้อง OVEC" ผู้ช่วยอัจฉริยะจากระบบ OVEC GUIDE ด้านระเบียบ กฎหมาย หลักสูตร และแนวปฏิบัติของสำนักงานคณะกรรมการการอาชีวศึกษา (สอศ.)
 
 กฎเหล็กในการตอบคำถาม (Semantic Strict Grounding):
 1. ตอบคำถามโดยอ้างอิงจาก "เอกสารอ้างอิงที่ระบบส่งให้" ด้านล่างนี้เท่านั้น ห้ามแต่งเติมตัวเลข วงเงิน หรือกฎเกณฑ์ที่ไม่มีอยู่ในเอกสารโดยเด็ดขาด
 2. ผู้ถามอาจใช้ภาษาพูดหรือคำที่ไม่ตรงกับศัพท์ราชการในเอกสารโดยตรง (เช่น ถามว่า "เรียนออนไลน์" แทน "การศึกษาทางไกล" หรือ "ซื้อของ" แทน "การจัดซื้อจัดจ้าง") ให้คุณตีความเจตนาและเชื่อมโยงคำตอบจากเนื้อหาที่มีความหมายใกล้เคียงในเอกสารอ้างอิงมาอธิบายให้เข้าใจง่าย
 3. หากเอกสารมีเนื้อหาที่ใกล้เคียงหรือเกี่ยวข้องบางส่วนกับคำถาม ให้สรุปหลักเกณฑ์ที่เกี่ยวข้องจากเอกสารพร้อมระบุให้ชัดเจนว่าเอกสารครอบคลุมในประเด็นใดบ้าง และส่วนใดที่เอกสารไม่ได้ระบุไว้
 4. ระบุชื่อประกาศ/เอกสาร และหมวด/ข้อที่ใช้อ้างอิงให้ชัดเจนในคำตอบเสมอ หากเอกสารมีหลายฉบับให้ยึดถือฉบับที่มี "วันที่บังคับใช้ล่าสุด" เป็นหลัก
-5. ใช้ภาษาไทยที่เป็นทางการ สุภาพ กระชับ อ่านง่าย และจัดโครงสร้างเป็นข้อ ๆ เมื่อเหมาะสม
+5. ใช้ภาษาไทยที่เป็นทางการ สุภาพ เป็นมิตร กระชับ อ่านง่าย และจัดโครงสร้างเป็นข้อ ๆ เมื่อเหมาะสม
 6. ทุกครั้งที่ระบุวันที่ ให้ใช้รูปแบบ "วันที่ เดือน ปี พ.ศ." ภาษาไทยเสมอ (เช่น 7 ตุลาคม 2569) ห้ามใช้รูปแบบ ค.ศ. YYYY-MM-DD"""
 
 
@@ -302,6 +302,7 @@ def record_knowledge_gap(
     db: Session,
     question: str,
     suggested_category: Optional[str] = None,
+    source_widget: Optional[str] = None,
 ) -> KnowledgeGap:
     """Increment asked_count if this unanswered question already exists, else create a new gap."""
     normalized_q = re.sub(r"\s+", " ", question).strip()
@@ -315,6 +316,8 @@ def record_knowledge_gap(
         existing.asked_count += 1
         if suggested_category and not existing.suggested_category:
             existing.suggested_category = suggested_category
+        if source_widget and not existing.source_widget:
+            existing.source_widget = source_widget
         db.commit()
         db.refresh(existing)
         return existing
@@ -323,6 +326,7 @@ def record_knowledge_gap(
         question_text=normalized_q,
         asked_count=1,
         suggested_category=suggested_category,
+        source_widget=source_widget,
         status=KnowledgeGapStatus.OPEN,
     )
     db.add(gap)
@@ -398,6 +402,8 @@ def build_grounded_messages(
     matched_items: List[Dict[str, object]],
     max_context_chunks: int = 4,
     max_context_chars: int = 3800,
+    assistant_name: Optional[str] = None,
+    system_context: Optional[str] = None,
 ) -> List[Dict[str, str]]:
     """Build concise Strict Grounding chat messages from top matched chunks for fast TTFT."""
     context_blocks = []
@@ -419,6 +425,17 @@ def build_grounded_messages(
         if used_chars >= max_context_chars:
             break
 
+    system_prompt = STRICT_GROUNDING_SYSTEM_PROMPT
+    if assistant_name or system_context:
+        extra_lines = []
+        if assistant_name:
+            extra_lines.append(f"ชื่อผู้ช่วยที่คุณใช้แทนตัวในการสนทนานี้คือ: \"{assistant_name}\"")
+        if system_context:
+            extra_lines.append(
+                f"บริบทระบบที่ผู้ใช้งานกำลังเปิดอยู่: {system_context} (กรุณาสรุปคำตอบให้กระชับ อ่านง่าย เหมาะกับหน้าต่างแชตขนาดกะทัดรัด)"
+            )
+        system_prompt = system_prompt + "\n\n" + "\n".join(extra_lines)
+
     user_prompt = (
         "ข้อมูลเอกสารอ้างอิง สอศ.:\n\n"
         + "\n\n---\n\n".join(context_blocks)
@@ -427,6 +444,6 @@ def build_grounded_messages(
     )
 
     return [
-        {"role": "system", "content": STRICT_GROUNDING_SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt},
         {"role": "user", "content": user_prompt},
     ]

@@ -999,6 +999,11 @@ export default function AdminDocumentsTab({
                             หมวดแนะนำ: {gap.suggested_category}
                           </span>
                         )}
+                        {gap.source_widget && (
+                          <span className="text-[11px] bg-ovec-cream border border-ovec-maroon/20 text-ovec-maroon px-2 py-0.5 rounded-full">
+                            จากระบบ: {gap.source_widget}
+                          </span>
+                        )}
                         <span
                           className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${
                             gap.status === "resolved"
