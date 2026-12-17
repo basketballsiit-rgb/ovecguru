@@ -197,13 +197,17 @@ export default function FloatingMascot({ categories = [] }) {
     Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
 
   return (
-    <div className="fixed bottom-24 sm:bottom-5 right-3 sm:right-5 z-40 flex flex-col items-end gap-2.5 pointer-events-none">
+    <div
+      className={`fixed ${
+        isOpen ? "top-3 bottom-3 sm:top-4 sm:bottom-4" : "bottom-24 sm:bottom-5"
+      } right-3 sm:right-5 z-50 flex flex-col justify-end items-end gap-2 pointer-events-none`}
+    >
       {/* Floating Compact Chat Panel */}
       {isOpen && (
         <div
           role="dialog"
           aria-label="หน้าต่างผู้ช่วยด่วน น้อง OVEC"
-          className="pointer-events-auto w-[calc(100vw-24px)] sm:w-[388px] h-[min(540px,calc(100vh-140px))] rounded-2xl bg-ovec-cream border border-stone-300 shadow-2xl flex flex-col overflow-hidden"
+          className="pointer-events-auto w-[calc(100vw-24px)] sm:w-[392px] flex-1 min-h-0 max-h-[560px] rounded-2xl bg-ovec-cream border border-stone-300 shadow-2xl flex flex-col overflow-hidden"
         >
           {/* Header */}
           <div className="ovec-header-gradient border-b-2 border-ovec-gold px-3.5 py-2.5 text-white flex items-center justify-between gap-2 shrink-0">
@@ -263,7 +267,7 @@ export default function FloatingMascot({ categories = [] }) {
           </div>
 
           {/* Messages Body */}
-          <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3">
+          <div className="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 space-y-3">
             {messages.length === 0 ? (
               <div className="space-y-3">
                 <div className="rounded-xl bg-white border border-stone-200 border-t-[3px] border-t-ovec-gold p-3 shadow-card flex items-center gap-3">
@@ -511,7 +515,7 @@ export default function FloatingMascot({ categories = [] }) {
       )}
 
       {/* Bottom-Right Floating Mascot Row */}
-      <div className="flex items-end gap-2.5 pointer-events-none">
+      <div className="shrink-0 flex items-end gap-2.5 pointer-events-none">
         {!isOpen && bubbleVisible && (
           <div
             role="button"
@@ -553,7 +557,9 @@ export default function FloatingMascot({ categories = [] }) {
             src={mascotFullSrc}
             alt="น้อง OVEC"
             draggable={false}
-            className="w-14 sm:w-[68px] h-auto select-none drop-shadow-[0_8px_14px_rgba(45,7,14,0.28)]"
+            className={`${
+              isOpen ? "w-11 sm:w-[54px]" : "w-14 sm:w-[68px]"
+            } h-auto select-none drop-shadow-[0_8px_14px_rgba(45,7,14,0.28)] transition-all duration-150`}
           />
           <span className="-mt-1.5 ovec-header-gradient border-[1.5px] border-ovec-gold text-white text-[11px] font-semibold px-2.5 py-0.5 rounded-full shadow-md whitespace-nowrap">
             {isOpen ? "ปิดหน้าต่าง" : "น้อง OVEC"}
