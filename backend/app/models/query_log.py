@@ -30,6 +30,10 @@ class ChatQueryLog(Base):
     latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     had_error: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
     error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    feedback_rating: Mapped[Optional[str]] = mapped_column(String(16), nullable=True, index=True)
+    feedback_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    feedback_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    matched_verified_qa_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
     )

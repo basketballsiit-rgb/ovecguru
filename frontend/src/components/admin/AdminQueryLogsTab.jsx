@@ -12,11 +12,14 @@ import {
   Eye,
   FileText,
   Globe,
+  GraduationCap,
   HelpCircle,
   Loader2,
   MessageSquareText,
   RefreshCw,
   Search,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   X,
   XCircle,
@@ -74,7 +77,7 @@ function formatLatency(ms) {
   return `${n} ms`;
 }
 
-export default function AdminQueryLogsTab({ token, user }) {
+export default function AdminQueryLogsTab({ token, user, onPromoteToTraining = null }) {
   const isSuperAdmin = user?.role === "super_admin";
   const canView = user?.role === "super_admin" || user?.role === "knowledge_admin";
 
@@ -87,6 +90,7 @@ export default function AdminQueryLogsTab({ token, user }) {
   const [searchQ, setSearchQ] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [feedbackFilter, setFeedbackFilter] = useState("");
   const [offset, setOffset] = useState(0);
 
   const [logsData, setLogsData] = useState({ total: 0, items: [] });
@@ -137,6 +141,7 @@ export default function AdminQueryLogsTab({ token, user }) {
         q: searchQ,
         source: sourceFilter,
         status: statusFilter,
+        feedback: feedbackFilter,
         limit: PAGE_SIZE,
         offset,
       });
@@ -146,7 +151,7 @@ export default function AdminQueryLogsTab({ token, user }) {
     } finally {
       setLogsLoading(false);
     }
-  }, [token, days, searchQ, sourceFilter, statusFilter, offset, canView]);
+  }, [token, days, searchQ, sourceFilter, statusFilter, feedbackFilter, offset, canView]);
 
   useEffect(() => {
     loadSummary();
@@ -171,6 +176,7 @@ export default function AdminQueryLogsTab({ token, user }) {
         q: searchQ,
         source: sourceFilter,
         status: statusFilter,
+        feedback: feedbackFilter,
       });
       setNotice({
         type: "success",
@@ -438,8 +444,18 @@ export default function AdminQueryLogsTab({ token, user }) {
           <div className="mt-2 text-2xl font-bold text-stone-900 tabular-nums">
             {formatLatency(kpis.avg_latency_ms)}
           </div>
-          <div className="mt-1 text-xs text-stone-500">
-            ค้นหา Hybrid RAG + สร้างคำตอบ
+          <div className="mt-1 text-xs text-stone-500 flex items-center gap-2.5 tabular-nums">
+            <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
+              <ThumbsUp className="w-3 h-3" />
+              {(kpis.feedback_up_count || 0).toLocaleString()}
+            </span>
+            <span className="inline-flex items-center gap-1 text-rose-700 font-medium">
+              <ThumbsDown className="w-3 h-3" />
+              {(kpis.feedback_down_count || 0).toLocaleString()}
+            </span>
+            {kpis.verified_qa_hits > 0 && (
+              <span className="text-ovec-maroon">• Q&amp;A รับรอง {kpis.verified_qa_hits}</span>
+            )}
           </div>
         </div>
       </div>
@@ -635,7 +651,7 @@ export default function AdminQueryLogsTab({ token, user }) {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
-            <div className="md:col-span-6 relative">
+            <div className="md:col-span-4 relative">
               <Search
                 className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2"
                 strokeWidth={1.75}
@@ -644,7 +660,7 @@ export default function AdminQueryLogsTab({ token, user }) {
                 type="text"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                placeholder="ค้นหาคำถาม คำตอบ หรือชื่อเอกสารอ้างอิง..."
+                placeholder="ค้นหาคำถาม คำตอบ หรือเอกสารอ้างอิง..."
                 className="w-full rounded-lg border border-stone-300 pl-9 pr-3 py-2 text-xs sm:text-sm focus:border-ovec-maroon focus:outline-none"
               />
             </div>
@@ -677,6 +693,20 @@ export default function AdminQueryLogsTab({ token, user }) {
               <option value="grounded">พบเอกสารอ้างอิง (ตอบได้)</option>
               <option value="ungrounded">ไม่พบเอกสาร (Knowledge Gap)</option>
               <option value="error">เกิดข้อผิดพลาดจาก AI API</option>
+            </select>
+
+            <select
+              value={feedbackFilter}
+              onChange={(e) => {
+                setFeedbackFilter(e.target.value);
+                setOffset(0);
+              }}
+              className="md:col-span-2 rounded-lg border border-stone-300 px-3 py-2 text-xs sm:text-sm bg-white focus:border-ovec-maroon focus:outline-none"
+            >
+              <option value="">ผลประเมินทั้งหมด</option>
+              <option value="down">แจ้งต้องปรับปรุง</option>
+              <option value="up">ตรงประเด็น</option>
+              <option value="none">ยังไม่ประเมิน</option>
             </select>
           </div>
         </div>
@@ -752,22 +782,45 @@ export default function AdminQueryLogsTab({ token, user }) {
                       </div>
                     </td>
 
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      {row.had_error ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 text-rose-800 px-2 py-0.5 text-[11px] font-medium">
-                          <XCircle className="w-3 h-3" />
-                          เกิดข้อผิดพลาด
-                        </span>
-                      ) : row.grounded ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 px-2 py-0.5 text-[11px] font-medium tabular-nums">
-                          <CheckCircle2 className="w-3 h-3" />
-                          พบเอกสาร ({Math.round((row.top_score || 0) * 100)}%)
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900 px-2 py-0.5 text-[11px] font-medium">
-                          <AlertTriangle className="w-3 h-3" />
-                          ไม่พบเอกสาร
-                        </span>
+                    <td className="py-3 px-4 whitespace-nowrap space-y-1">
+                      <div>
+                        {row.had_error ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 text-rose-800 px-2 py-0.5 text-[11px] font-medium">
+                            <XCircle className="w-3 h-3" />
+                            เกิดข้อผิดพลาด
+                          </span>
+                        ) : row.grounded ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 px-2 py-0.5 text-[11px] font-medium tabular-nums">
+                            <CheckCircle2 className="w-3 h-3" />
+                            พบเอกสาร ({Math.round((row.top_score || 0) * 100)}%)
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 text-amber-900 px-2 py-0.5 text-[11px] font-medium">
+                            <AlertTriangle className="w-3 h-3" />
+                            ไม่พบเอกสาร
+                          </span>
+                        )}
+                      </div>
+                      {row.feedback_rating === "up" && (
+                        <div>
+                          <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 px-1.5 py-0.5 text-[10px] font-medium">
+                            <ThumbsUp className="w-2.5 h-2.5" />
+                            ผู้ใช้ให้ตรงประเด็น
+                          </span>
+                        </div>
+                      )}
+                      {row.feedback_rating === "down" && (
+                        <div>
+                          <span
+                            className="inline-flex items-center gap-1 rounded-md bg-rose-50 border border-rose-200 text-rose-800 px-1.5 py-0.5 text-[10px] font-medium max-w-[170px] truncate"
+                            title={row.feedback_note || "ผู้ใช้แจ้งต้องปรับปรุง"}
+                          >
+                            <ThumbsDown className="w-2.5 h-2.5 shrink-0" />
+                            <span className="truncate">
+                              {row.feedback_note || "แจ้งต้องปรับปรุง"}
+                            </span>
+                          </span>
+                        </div>
                       )}
                     </td>
 
@@ -781,6 +834,17 @@ export default function AdminQueryLogsTab({ token, user }) {
                           <Eye className="w-3.5 h-3.5" strokeWidth={1.75} />
                           ดูคำตอบ
                         </button>
+                        {onPromoteToTraining && (
+                          <button
+                            type="button"
+                            onClick={() => onPromoteToTraining(row)}
+                            title="นำคำถามนี้ไปปรับปรุง/รับรองเป็นคำตอบมาตรฐานสอนน้อง OVEC"
+                            className="inline-flex items-center gap-1 rounded-lg bg-ovec-maroon hover:bg-ovec-dark text-white px-2.5 py-1 text-xs font-medium transition-colors"
+                          >
+                            <GraduationCap className="w-3.5 h-3.5 text-amber-300" strokeWidth={1.75} />
+                            สอนน้อง
+                          </button>
+                        )}
                         {isSuperAdmin && (
                           <button
                             type="button"
@@ -883,6 +947,33 @@ export default function AdminQueryLogsTab({ token, user }) {
                 )}
               </div>
 
+              {/* User Feedback Summary inside Modal */}
+              {selectedLog.feedback_rating && (
+                <div
+                  className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-start gap-2 ${
+                    selectedLog.feedback_rating === "up"
+                      ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                      : "bg-rose-50 border-rose-200 text-rose-900"
+                  }`}
+                >
+                  {selectedLog.feedback_rating === "up" ? (
+                    <ThumbsUp className="w-4 h-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <ThumbsDown className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <div>
+                    <div className="font-semibold">
+                      {selectedLog.feedback_rating === "up"
+                        ? "ผู้ใช้งานประเมินว่าคำตอบนี้ตรงประเด็น"
+                        : "ผู้ใช้งานแจ้งว่าคำตอบนี้ควรปรับปรุง"}
+                    </div>
+                    {selectedLog.feedback_note && (
+                      <div className="mt-0.5">ข้อเสนอแนะ: {selectedLog.feedback_note}</div>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* Question */}
               <div className="rounded-xl bg-ovec-cream/80 border border-stone-200 p-3.5">
                 <div className="text-[11px] font-bold text-ovec-maroon mb-1">
@@ -952,13 +1043,29 @@ export default function AdminQueryLogsTab({ token, user }) {
                 )}
               </button>
 
-              <button
-                type="button"
-                onClick={() => setSelectedLog(null)}
-                className="rounded-lg bg-ovec-maroon hover:bg-ovec-dark text-white px-4 py-1.5 text-xs font-semibold transition-colors"
-              >
-                ปิดหน้าต่าง
-              </button>
+              <div className="flex items-center gap-2">
+                {onPromoteToTraining && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = selectedLog;
+                      setSelectedLog(null);
+                      onPromoteToTraining(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white px-3.5 py-1.5 text-xs font-semibold transition-colors"
+                  >
+                    <GraduationCap className="w-3.5 h-3.5" />
+                    นำไปสอน/รับรองคำตอบ
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedLog(null)}
+                  className="rounded-lg bg-ovec-maroon hover:bg-ovec-dark text-white px-4 py-1.5 text-xs font-semibold transition-colors"
+                >
+                  ปิดหน้าต่าง
+                </button>
+              </div>
             </div>
           </div>
         </div>

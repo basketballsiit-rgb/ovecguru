@@ -395,7 +395,7 @@ export async function fetchQueryLogsSummaryApi(token, days = 30) {
 
 export async function fetchQueryLogsApi(
   token,
-  { days = 30, q = "", source = "", status = "", limit = 30, offset = 0 } = {}
+  { days = 30, q = "", source = "", status = "", feedback = "", limit = 30, offset = 0 } = {}
 ) {
   const params = new URLSearchParams();
   params.set("days", String(days));
@@ -404,6 +404,7 @@ export async function fetchQueryLogsApi(
   if (q && q.trim()) params.set("q", q.trim());
   if (source) params.set("source", source);
   if (status) params.set("status", status);
+  if (feedback) params.set("feedback", feedback);
   const res = await fetch(apiUrl(`/api/admin/query-logs?${params.toString()}`), {
     headers: authHeaders(token),
   });
@@ -412,13 +413,14 @@ export async function fetchQueryLogsApi(
 
 export async function exportQueryLogsCsvApi(
   token,
-  { days = 30, q = "", source = "", status = "" } = {}
+  { days = 30, q = "", source = "", status = "", feedback = "" } = {}
 ) {
   const params = new URLSearchParams();
   params.set("days", String(days));
   if (q && q.trim()) params.set("q", q.trim());
   if (source) params.set("source", source);
   if (status) params.set("status", status);
+  if (feedback) params.set("feedback", feedback);
   const res = await fetch(apiUrl(`/api/admin/query-logs/export?${params.toString()}`), {
     headers: authHeaders(token),
   });
@@ -457,6 +459,68 @@ export async function pruneQueryLogsApi(token, olderThanDays = 90) {
     }
   );
   return handleJsonResponse(res, "ไม่สามารถล้างประวัติคำถามเก่าได้");
+}
+
+// ==============================================================================
+// User Answer Feedback (👍/👎) & Verified Q&A Training (Golden Answers)
+// ==============================================================================
+
+export async function submitAnswerFeedbackApi({ queryLogId, rating, note = null }) {
+  const res = await fetch(apiUrl("/api/chat/feedback"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      query_log_id: queryLogId,
+      rating,
+      note: note && note.trim() ? note.trim() : null,
+    }),
+  });
+  return handleJsonResponse(res, "ไม่สามารถบันทึกการประเมินคำตอบได้");
+}
+
+export async function fetchVerifiedQAsApi(token, { q = "", groupId = "" } = {}) {
+  const params = new URLSearchParams();
+  if (q && q.trim()) params.set("q", q.trim());
+  if (groupId) params.set("group_id", String(groupId));
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  const res = await fetch(apiUrl(`/api/admin/verified-qas${qs}`), {
+    headers: authHeaders(token),
+  });
+  return handleJsonResponse(res, "ไม่สามารถโหลดคลังคำตอบรับรองได้");
+}
+
+export async function createVerifiedQAApi(token, payload) {
+  const res = await fetch(apiUrl("/api/admin/verified-qas"), {
+    method: "POST",
+    headers: authHeaders(token, { "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  return handleJsonResponse(res, "ไม่สามารถบันทึกคำตอบรับรองได้");
+}
+
+export async function updateVerifiedQAApi(token, qaId, payload) {
+  const res = await fetch(apiUrl(`/api/admin/verified-qas/${qaId}`), {
+    method: "PATCH",
+    headers: authHeaders(token, { "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  return handleJsonResponse(res, "ไม่สามารถแก้ไขคำตอบรับรองได้");
+}
+
+export async function reembedVerifiedQAApi(token, qaId) {
+  const res = await fetch(apiUrl(`/api/admin/verified-qas/${qaId}/reembed`), {
+    method: "POST",
+    headers: authHeaders(token),
+  });
+  return handleJsonResponse(res, "ไม่สามารถสร้างเวกเตอร์ให้คำตอบรับรองได้");
+}
+
+export async function deleteVerifiedQAApi(token, qaId) {
+  const res = await fetch(apiUrl(`/api/admin/verified-qas/${qaId}`), {
+    method: "DELETE",
+    headers: authHeaders(token),
+  });
+  return handleJsonResponse(res, "ไม่สามารถลบคำตอบรับรองได้");
 }
 
 // ==============================================================================

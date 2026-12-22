@@ -30,6 +30,7 @@ from app.models import (  # noqa: F401
     User,
     UserRole,
     UserStatus,
+    VerifiedQA,
     WidgetClient,
 )
 
@@ -224,6 +225,25 @@ def ensure_incremental_columns() -> None:
                         text("ALTER TABLE knowledge_gaps ADD COLUMN source_widget VARCHAR(255)")
                     )
                 logger.info("Added column knowledge_gaps.source_widget.")
+
+        if insp.has_table("chat_query_logs"):
+            q_cols = {c["name"] for c in insp.get_columns("chat_query_logs")}
+            dt_sql_type = (
+                "TIMESTAMP WITH TIME ZONE" if engine.dialect.name == "postgresql" else "DATETIME"
+            )
+            additions = [
+                ("feedback_rating", "VARCHAR(16)"),
+                ("feedback_note", "TEXT"),
+                ("feedback_at", dt_sql_type),
+                ("matched_verified_qa_id", "INTEGER"),
+            ]
+            for col_name, col_type in additions:
+                if col_name not in q_cols:
+                    with engine.begin() as conn:
+                        conn.execute(
+                            text(f"ALTER TABLE chat_query_logs ADD COLUMN {col_name} {col_type}")
+                        )
+                    logger.info("Added column chat_query_logs.%s.", col_name)
     except Exception as exc:
         logger.warning("Incremental column check skipped: %s", exc)
 

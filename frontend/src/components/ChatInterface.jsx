@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { streamChatApi } from "../lib/api";
 import CitationsSection from "./CitationCard";
+import AnswerFeedbackBar from "./AnswerFeedbackBar";
 import FormattedAnswer from "./FormattedAnswer";
 import SourceViewer from "./SourceViewer";
 
@@ -187,7 +188,11 @@ export default function ChatInterface({ categories = [], categoriesLoading = fal
               if (m.id !== botMsgId) return m;
               const scorePct = Math.round((meta.top_score || 0) * 100);
               const traceStage = meta.grounded
-                ? `พบเอกสารบังคับใช้ล่าสุด ${meta.citations?.length || 0} ฉบับ (คะแนนความเกี่ยวข้อง ${scorePct}%)`
+                ? meta.verified_qa_matched
+                  ? meta.citations?.length > 0
+                    ? `พบคำตอบรับรอง สอศ. และเอกสารอ้างอิง ${meta.citations.length} ฉบับ (${scorePct}%)`
+                    : `พบคำตอบมาตรฐานที่รับรองโดยผู้เชี่ยวชาญ สอศ. (${scorePct}%)`
+                  : `พบเอกสารบังคับใช้ล่าสุด ${meta.citations?.length || 0} ฉบับ (คะแนนความเกี่ยวข้อง ${scorePct}%)`
                 : `ไม่พบเอกสารที่มีคะแนนถึงเกณฑ์ (สูงสุด ${scorePct}%) • บันทึกเข้า Knowledge Gap แล้ว`;
               return {
                 ...m,
@@ -211,10 +216,16 @@ export default function ChatInterface({ categories = [], categoriesLoading = fal
             )
           );
         },
-        onDone: () => {
+        onDone: (donePayload) => {
           setMessages((prev) =>
             prev.map((m) =>
-              m.id === botMsgId ? { ...m, streaming: false } : m
+              m.id === botMsgId
+                ? {
+                    ...m,
+                    streaming: false,
+                    queryLogId: donePayload?.query_log_id || m.queryLogId || null,
+                  }
+                : m
             )
           );
         },
@@ -585,6 +596,14 @@ export default function ChatInterface({ categories = [], categoriesLoading = fal
                           <div className="mt-3 rounded-lg bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-800">
                             {activeView.error}
                           </div>
+                        )}
+
+                        {!activeView.streaming && !selectedCitationObj && (
+                          <AnswerFeedbackBar
+                            queryLogId={msg.queryLogId}
+                            verifiedMatched={Boolean(meta?.verified_qa_matched)}
+                            verifiedReference={meta?.verified_qa_reference || ""}
+                          />
                         )}
                       </div>
 

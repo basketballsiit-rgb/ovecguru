@@ -41,7 +41,8 @@ from app.services.rag import (
     build_citation_cards,
     build_grounded_messages,
     enforce_male_polite_stream,
-    hybrid_search_active_chunks,
+    hybrid_search_with_verified_qas,
+    normalize_male_polite_text,
     record_knowledge_gap,
 )
 from app.services.usage_logger import set_ai_call_source
@@ -513,8 +514,8 @@ async def widget_chat_stream(
     widget_scope_label = _scope_label_for(widget)
     set_ai_call_source(widget_source)
 
-    # Run hybrid search strictly scoped to the widget's configured group/category
-    matched_items, search_note = await hybrid_search_active_chunks(
+    # Run hybrid search strictly scoped to the widget's configured group/category (+ Verified Q&A)
+    matched_items, verified_matches, search_note = await hybrid_search_with_verified_qas(
         db=db,
         question=payload.question,
         category_id=widget.category_id,
@@ -534,16 +535,28 @@ async def widget_chat_stream(
     top_vec = float(top_item.get("vector_score", 0.0)) if top_item else 0.0
     top_kw = float(top_item.get("keyword_score", 0.0)) if top_item else 0.0
 
+    strong_verified = [
+        v
+        for v in verified_matches
+        if float(v["score"]) >= 0.68
+        or (float(v.get("vector_score", 0.0)) >= 0.74 and float(v["score"]) >= 0.62)
+    ]
+    top_vqa_item = strong_verified[0] if strong_verified else None
+    top_vqa = top_vqa_item["qa"] if top_vqa_item else None
+    vqa_score = float(top_vqa_item["score"]) if top_vqa_item else 0.0
+    effective_top_score = max(top_score, vqa_score)
+
     if payload.document_id is not None:
         is_grounded = top_item is not None
     else:
-        is_grounded = (
+        doc_grounded = (
             top_item is not None
             and (
                 (top_score >= min_threshold and (top_vec >= 0.64 or top_kw >= 0.12))
                 or (top_vec >= 0.70 and top_score >= 0.54)
             )
         )
+        is_grounded = doc_grounded or (top_vqa is not None)
 
     stream_headers: Dict[str, str] = {
         "Cache-Control": "no-cache",
@@ -560,7 +573,7 @@ async def widget_chat_stream(
             suggested_category=suggested_cat,
             source_widget=widget.name,
         )
-        record_chat_query(
+        ungrounded_log_id = record_chat_query(
             question_text=payload.question,
             answer_text=WIDGET_UNGROUNDED_FALLBACK,
             source=widget_source,
@@ -568,7 +581,7 @@ async def widget_chat_stream(
             client_ip=client_ip,
             category_name=widget_scope_label,
             grounded=False,
-            top_score=top_score,
+            top_score=effective_top_score,
             cited_titles=[],
             latency_ms=round((time.monotonic() - req_t0) * 1000),
             had_error=False,
@@ -579,17 +592,19 @@ async def widget_chat_stream(
                 "metadata",
                 {
                     "grounded": False,
-                    "top_score": top_score,
+                    "top_score": effective_top_score,
                     "threshold": min_threshold,
                     "knowledge_gap_logged": True,
                     "knowledge_gap_id": gap.id,
                     "asked_count": gap.asked_count,
                     "citations": [],
+                    "verified_qa_matched": False,
+                    "verified_qa_reference": None,
                     "note": search_note,
                 },
             )
             yield _sse_event("token", {"text": WIDGET_UNGROUNDED_FALLBACK})
-            yield _sse_event("done", {"ok": True})
+            yield _sse_event("done", {"ok": True, "query_log_id": ungrounded_log_id})
 
         return StreamingResponse(
             ungrounded_stream(),
@@ -597,11 +612,23 @@ async def widget_chat_stream(
             headers=stream_headers,
         )
 
+    matched_vqa_id: Optional[int] = None
+    matched_vqa_ref: Optional[str] = None
+    matched_vqa_answer: Optional[str] = None
+    if top_vqa is not None:
+        matched_vqa_id = int(top_vqa.id)
+        matched_vqa_ref = top_vqa.reference_note
+        matched_vqa_answer = top_vqa.approved_answer
+        top_vqa.hit_count = int(top_vqa.hit_count or 0) + 1
+        db.commit()
+
     relevant_items = [
         item
         for item in matched_items
         if float(item["score"]) >= max(min_threshold * 0.85, 0.45)
-    ] or matched_items[:1]
+    ]
+    if not relevant_items and matched_items and top_vqa is None:
+        relevant_items = matched_items[:1]
 
     citation_cards = build_citation_cards(db, relevant_items)
     cited_titles = [str(c.get("title") or "").strip() for c in citation_cards if c.get("title")]
@@ -610,33 +637,67 @@ async def widget_chat_stream(
         matched_items=relevant_items,
         assistant_name=widget.mascot_name or "น้อง OVEC",
         system_context=f"{widget.name} ({widget_scope_label})",
+        verified_qas=strong_verified,
     )
 
     async def grounded_stream() -> AsyncGenerator[str, None]:
         answer_parts: List[str] = []
         had_error = False
         err_msg: Optional[str] = None
+        logged = False
+
+        def _persist_log() -> Optional[int]:
+            nonlocal logged
+            if logged:
+                return None
+            logged = True
+            return record_chat_query(
+                question_text=payload.question,
+                answer_text="".join(answer_parts).strip() or None,
+                source=widget_source,
+                source_origin=candidate_origin or None,
+                client_ip=client_ip,
+                category_name=widget_scope_label,
+                grounded=True,
+                top_score=effective_top_score,
+                cited_titles=cited_titles,
+                latency_ms=round((time.monotonic() - req_t0) * 1000),
+                had_error=had_error,
+                error_message=err_msg,
+                matched_verified_qa_id=matched_vqa_id,
+            )
+
         try:
             yield _sse_event(
                 "metadata",
                 {
                     "grounded": True,
-                    "top_score": top_score,
+                    "top_score": effective_top_score,
                     "threshold": min_threshold,
                     "knowledge_gap_logged": False,
                     "citations": citation_cards,
+                    "verified_qa_matched": matched_vqa_id is not None,
+                    "verified_qa_reference": matched_vqa_ref,
                     "note": search_note,
                 },
             )
 
             if not is_ai_configured():
-                fallback_msg = (
-                    "น้อง OVEC พบเอกสารอ้างอิงที่เกี่ยวข้องแล้ว (แสดงด้านล่าง) "
-                    "แต่ยังไม่ได้ตั้งค่า AI_API_KEY จึงยังไม่สามารถสรุปคำตอบผ่าน Cloud LLM API ได้ครับ"
-                )
-                answer_parts.append(fallback_msg)
-                yield _sse_event("token", {"text": fallback_msg})
-                yield _sse_event("done", {"ok": True})
+                if matched_vqa_answer:
+                    direct_ans = normalize_male_polite_text(matched_vqa_answer)
+                    if matched_vqa_ref:
+                        direct_ans = f"{direct_ans}\n\nอ้างอิง: {matched_vqa_ref}"
+                    answer_parts.append(direct_ans)
+                    yield _sse_event("token", {"text": direct_ans})
+                else:
+                    fallback_msg = (
+                        "น้อง OVEC พบเอกสารอ้างอิงที่เกี่ยวข้องแล้ว (แสดงด้านล่าง) "
+                        "แต่ยังไม่ได้ตั้งค่า AI_API_KEY จึงยังไม่สามารถสรุปคำตอบผ่าน Cloud LLM API ได้ครับ"
+                    )
+                    answer_parts.append(fallback_msg)
+                    yield _sse_event("token", {"text": fallback_msg})
+                log_id = _persist_log()
+                yield _sse_event("done", {"ok": True, "query_log_id": log_id})
                 return
 
             try:
@@ -650,22 +711,11 @@ async def widget_chat_stream(
                 err_msg = str(exc)
                 yield _sse_event("error", {"message": err_msg})
 
-            yield _sse_event("done", {"ok": True})
+            log_id = _persist_log()
+            yield _sse_event("done", {"ok": True, "query_log_id": log_id})
         finally:
-            record_chat_query(
-                question_text=payload.question,
-                answer_text="".join(answer_parts).strip() or None,
-                source=widget_source,
-                source_origin=candidate_origin or None,
-                client_ip=client_ip,
-                category_name=widget_scope_label,
-                grounded=True,
-                top_score=top_score,
-                cited_titles=cited_titles,
-                latency_ms=round((time.monotonic() - req_t0) * 1000),
-                had_error=had_error,
-                error_message=err_msg,
-            )
+            if not logged:
+                _persist_log()
 
     return StreamingResponse(
         grounded_stream(),

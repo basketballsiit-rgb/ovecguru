@@ -20,6 +20,7 @@ from app.models import (
     DocumentStatus,
     KnowledgeGap,
     KnowledgeGapStatus,
+    VerifiedQA,
 )
 from app.services.ai_client import (
     AIClientError,
@@ -91,7 +92,8 @@ STRICT_GROUNDING_SYSTEM_PROMPT = """คุณคือ "น้อง OVEC" ผ�
 3. หากเอกสารมีเนื้อหาที่ใกล้เคียงหรือเกี่ยวข้องบางส่วนกับคำถาม ให้สรุปหลักเกณฑ์ที่เกี่ยวข้องจากเอกสารพร้อมระบุให้ชัดเจนว่าเอกสารครอบคลุมในประเด็นใดบ้าง และส่วนใดที่เอกสารไม่ได้ระบุไว้
 4. ระบุชื่อประกาศ/เอกสาร และหมวด/ข้อที่ใช้อ้างอิงให้ชัดเจนในคำตอบเสมอ หากเอกสารมีหลายฉบับให้ยึดถือฉบับที่มี "วันที่บังคับใช้ล่าสุด" เป็นหลัก
 5. ใช้ภาษาไทยที่เป็นทางการ สุภาพ เป็นมิตร กระชับ อ่านง่าย และจัดโครงสร้างเป็นข้อ ๆ เมื่อเหมาะสม โดยต้องใช้คำลงท้ายสุภาพว่า "ครับ" หรือ "นะครับ" เท่านั้น (เช่น สวัสดีครับ, ยินดีให้บริการครับ, มีรายละเอียดดังนี้ครับ) ห้ามใช้คำลงท้ายว่า "ค่ะ", "คะ", "นะคะ" หรือ "เจ้าค่ะ" โดยเด็ดขาด
-6. ทุกครั้งที่ระบุวันที่ ให้ใช้รูปแบบ "วันที่ เดือน ปี พ.ศ." ภาษาไทยเสมอ (เช่น 7 ตุลาคม 2569) ห้ามใช้รูปแบบ ค.ศ. YYYY-MM-DD"""
+6. ทุกครั้งที่ระบุวันที่ ให้ใช้รูปแบบ "วันที่ เดือน ปี พ.ศ." ภาษาไทยเสมอ (เช่น 7 ตุลาคม 2569) ห้ามใช้รูปแบบ ค.ศ. YYYY-MM-DD
+7. หากระบบส่ง "คำตอบมาตรฐานที่รับรองโดยผู้เชี่ยวชาญ สอศ." มาด้วย ให้ยึดข้อเท็จจริง เกณฑ์ และแนวทางในคำตอบมาตรฐานนั้นเป็นหลักอันดับแรก แล้วเรียบเรียงตอบให้ครบถ้วนพร้อมระบุแหล่งอ้างอิงที่เกี่ยวข้อง"""
 
 
 # Safety-net patterns to guarantee "น้อง OVEC" NEVER emits female polite particles (ค่ะ/คะ/นะคะ)
@@ -203,20 +205,134 @@ def _recency_score(effective_date: Optional[date], max_date: Optional[date]) -> 
     return round(1.0 / (1.0 + days_old / 1095.0), 4)
 
 
-async def hybrid_search_active_chunks(
+def _thai_trigram_dice(a: str, b: str) -> float:
+    """Compute character 3-gram Dice similarity (works accurately on continuous Thai without spaces)."""
+    sa = re.sub(r"\s+", "", (a or "").lower())
+    sb = re.sub(r"\s+", "", (b or "").lower())
+    if len(sa) < 3 or len(sb) < 3:
+        return 0.0
+    grams_a = {sa[i : i + 3] for i in range(len(sa) - 2)}
+    grams_b = {sb[i : i + 3] for i in range(len(sb) - 2)}
+    if not grams_a or not grams_b:
+        return 0.0
+    overlap = len(grams_a & grams_b)
+    return (2.0 * overlap) / (len(grams_a) + len(grams_b))
+
+
+def _verified_qa_keyword_score(question: str, keywords: List[str], qa: VerifiedQA) -> float:
+    q_norm = re.sub(r"\s+", " ", (question or "").strip().lower())
+    pattern_norm = re.sub(r"\s+", " ", (qa.question_pattern or "").strip().lower())
+    kw_blob = (qa.keywords or "").strip().lower()
+    haystack = f"{pattern_norm} {kw_blob}"
+
+    # 1) Exact match
+    if q_norm and pattern_norm and (q_norm == pattern_norm):
+        return 1.0
+
+    # 2) Continuous Thai 3-gram similarity (handles prefix/suffix variations like "ถ้า...ไหม")
+    dice_sim = _thai_trigram_dice(q_norm, pattern_norm)
+
+    # 3) Substring & comma-separated alias hits
+    exact_bonus = 0.0
+    q_compact = re.sub(r"\s+", "", q_norm)
+    p_compact = re.sub(r"\s+", "", pattern_norm)
+    if len(q_compact) >= 6 and (q_compact in p_compact or p_compact in q_compact):
+        exact_bonus = 0.75
+
+    alias_bonus = 0.0
+    if kw_blob:
+        aliases = [a.strip() for a in re.split(r"[,;\n]+", kw_blob) if len(a.strip()) >= 2]
+        matched_aliases = sum(1 for alias in aliases if alias in q_norm or alias in q_compact)
+        if matched_aliases >= 2:
+            alias_bonus = min(0.75, 0.45 + 0.15 * (matched_aliases - 1))
+        elif matched_aliases == 1:
+            alias_bonus = 0.35
+
+    # 4) Token coverage
+    token_score = 0.0
+    if keywords:
+        hits = sum(1.0 for kw in keywords if kw in haystack)
+        token_score = min(1.0, hits / len(keywords)) * 0.72
+
+    return min(1.0, max(dice_sim, exact_bonus, alias_bonus, token_score + (0.20 if alias_bonus > 0 else 0.0)))
+
+
+def search_verified_qas(
+    db: Session,
+    question: str,
+    keywords: List[str],
+    query_embedding: Optional[List[float]] = None,
+    category_id: Optional[int] = None,
+    group_id: Optional[int] = None,
+    top_k: int = 2,
+) -> List[Dict[str, object]]:
+    """Search active expert-approved VerifiedQA entries using semantic vector + keyword matching."""
+    stmt = select(VerifiedQA).where(VerifiedQA.is_active.is_(True))
+
+    if category_id is not None:
+        cat = db.get(DocumentCategory, category_id)
+        cat_group_id = cat.group_id if cat is not None else group_id
+        scope_conds = [
+            VerifiedQA.category_id == category_id,
+            (VerifiedQA.group_id.is_(None) & VerifiedQA.category_id.is_(None)),
+        ]
+        if cat_group_id is not None:
+            scope_conds.append(
+                (VerifiedQA.group_id == cat_group_id) & VerifiedQA.category_id.is_(None)
+            )
+        stmt = stmt.where(or_(*scope_conds))
+    elif group_id is not None:
+        stmt = stmt.where(
+            or_(
+                VerifiedQA.group_id == group_id,
+                (VerifiedQA.group_id.is_(None) & VerifiedQA.category_id.is_(None)),
+            )
+        )
+
+    rows = list(db.scalars(stmt).all())
+    if not rows:
+        return []
+
+    scored: List[Dict[str, object]] = []
+    for qa in rows:
+        has_vec = qa.embedding is not None and len(qa.embedding) > 0
+        vec_s = (
+            _cosine_similarity(query_embedding, list(qa.embedding))
+            if (query_embedding is not None and has_vec)
+            else 0.0
+        )
+        kw_s = _verified_qa_keyword_score(question, keywords, qa)
+
+        if query_embedding is not None and has_vec:
+            combined = 0.70 * vec_s + 0.30 * kw_s
+            if kw_s >= 0.85:
+                combined = max(combined, 0.90)
+        else:
+            combined = kw_s
+
+        scored.append(
+            {
+                "qa": qa,
+                "vector_score": round(vec_s, 4),
+                "keyword_score": round(kw_s, 4),
+                "score": round(min(1.0, combined), 4),
+            }
+        )
+
+    scored.sort(key=lambda x: (x["score"], x["qa"].hit_count, x["qa"].id), reverse=True)
+    return scored[:top_k]
+
+
+async def hybrid_search_with_verified_qas(
     db: Session,
     question: str,
     category_id: Optional[int] = None,
     group_id: Optional[int] = None,
     document_id: Optional[int] = None,
     top_k: int = 5,
-) -> Tuple[List[Dict[str, object]], Optional[str]]:
-    """Run Hybrid Search over ACTIVE documents only.
-
-    Combines:
-      - Vector similarity (pgvector cosine distance on PostgreSQL, cosine math on SQLite)
-      - Exact & token keyword matching
-      - Effective date recency boost
+) -> Tuple[List[Dict[str, object]], List[Dict[str, object]], Optional[str]]:
+    """Run Hybrid Search over BOTH ACTIVE documents AND active VerifiedQA Golden Answers
+    reusing the exact same query embedding (zero extra Cloud Embedding API calls).
     """
     dialect = db.bind.dialect.name if db.bind is not None else "sqlite"
 
@@ -238,7 +354,20 @@ async def hybrid_search_active_chunks(
         except AIClientError as exc:
             embedding_note = str(exc)
 
-    # Base filter: strictly ACTIVE documents only
+    # 1) Check expert-verified Q&As (skip only when user explicitly clicked one specific PDF card)
+    verified_matches: List[Dict[str, object]] = []
+    if document_id is None:
+        verified_matches = search_verified_qas(
+            db=db,
+            question=question,
+            keywords=keywords,
+            query_embedding=query_embedding,
+            category_id=category_id,
+            group_id=group_id,
+            top_k=2,
+        )
+
+    # 2) Base filter: strictly ACTIVE documents only
     base_filters = [Document.status == DocumentStatus.ACTIVE]
     if document_id is not None:
         base_filters.append(Document.id == document_id)
@@ -313,7 +442,7 @@ async def hybrid_search_active_chunks(
                 vector_scores[chunk.id] = _cosine_similarity(query_embedding, list(chunk.embedding))
 
     if not candidate_chunks:
-        return [], embedding_note
+        return [], verified_matches, embedding_note
 
     dates = [
         c.document.effective_date
@@ -356,7 +485,27 @@ async def hybrid_search_active_chunks(
         reverse=True,
     )
 
-    return scored_results[:top_k], embedding_note
+    return scored_results[:top_k], verified_matches, embedding_note
+
+
+async def hybrid_search_active_chunks(
+    db: Session,
+    question: str,
+    category_id: Optional[int] = None,
+    group_id: Optional[int] = None,
+    document_id: Optional[int] = None,
+    top_k: int = 5,
+) -> Tuple[List[Dict[str, object]], Optional[str]]:
+    """Backward-compatible wrapper returning active document chunk matches only."""
+    chunks, _verified, note = await hybrid_search_with_verified_qas(
+        db=db,
+        question=question,
+        category_id=category_id,
+        group_id=group_id,
+        document_id=document_id,
+        top_k=top_k,
+    )
+    return chunks, note
 
 
 def record_knowledge_gap(
@@ -465,10 +614,23 @@ def build_grounded_messages(
     max_context_chars: int = 3800,
     assistant_name: Optional[str] = None,
     system_context: Optional[str] = None,
+    verified_qas: Optional[List[Dict[str, object]]] = None,
 ) -> List[Dict[str, str]]:
-    """Build concise Strict Grounding chat messages from top matched chunks for fast TTFT."""
+    """Build concise Strict Grounding chat messages from Verified Q&As (priority #1) and top matched chunks."""
     context_blocks = []
     used_chars = 0
+
+    for v_idx, v_item in enumerate((verified_qas or [])[:2], start=1):
+        qa: VerifiedQA = v_item["qa"]
+        ref_txt = f" | อ้างอิง: {qa.reference_note}" if qa.reference_note else ""
+        qa_block = (
+            f"[คำตอบมาตรฐานที่รับรองโดยผู้เชี่ยวชาญ สอศ. #{v_idx}{ref_txt}]\n"
+            f"ประเด็นคำถาม: {qa.question_pattern.strip()}\n"
+            f"คำตอบมาตรฐานที่รับรองแล้ว:\n{qa.approved_answer.strip()}"
+        )
+        context_blocks.append(qa_block)
+        used_chars += len(qa_block)
+
     for idx, item in enumerate(matched_items[:max_context_chunks], start=1):
         doc: Document = item["document"]
         chunk: DocumentChunk = item["chunk"]

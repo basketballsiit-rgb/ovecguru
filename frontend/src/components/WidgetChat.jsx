@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { apiUrl, fetchPublicWidgetConfigApi, streamWidgetChatApi } from "../lib/api";
 import { formatThaiDate } from "../lib/format";
+import AnswerFeedbackBar from "./AnswerFeedbackBar";
 import FormattedAnswer from "./FormattedAnswer";
 
 export default function WidgetChat({ widgetKey, parentOrigin = "" }) {
@@ -155,7 +156,11 @@ export default function WidgetChat({ widgetKey, parentOrigin = "" }) {
                     ...m,
                     metadata: meta,
                     traceStage: meta.grounded
-                      ? `พบเอกสารอ้างอิง ${meta.citations?.length || 0} ฉบับ`
+                      ? meta.verified_qa_matched
+                        ? meta.citations?.length > 0
+                          ? `พบคำตอบรับรอง สอศ. + เอกสาร ${meta.citations.length} ฉบับ`
+                          : "พบคำตอบรับรองโดยผู้เชี่ยวชาญ สอศ."
+                        : `พบเอกสารอ้างอิง ${meta.citations?.length || 0} ฉบับ`
                       : "ไม่พบเอกสารตรงตามเกณฑ์ • บันทึก Knowledge Gap แล้ว",
                   }
                 : m
@@ -178,10 +183,16 @@ export default function WidgetChat({ widgetKey, parentOrigin = "" }) {
             )
           );
         },
-        onDone: () => {
+        onDone: (donePayload) => {
           setMessages((prev) =>
             prev.map((m) =>
-              m.id === botMsgId ? { ...m, streaming: false } : m
+              m.id === botMsgId
+                ? {
+                    ...m,
+                    streaming: false,
+                    queryLogId: donePayload?.query_log_id || m.queryLogId || null,
+                  }
+                : m
             )
           );
         },
@@ -400,6 +411,15 @@ export default function WidgetChat({ widgetKey, parentOrigin = "" }) {
                       <div className="mt-2 rounded-lg bg-rose-50 border border-rose-200 px-2.5 py-2 text-[11px] text-rose-800">
                         {msg.error}
                       </div>
+                    )}
+
+                    {!msg.streaming && (
+                      <AnswerFeedbackBar
+                        queryLogId={msg.queryLogId}
+                        compact
+                        verifiedMatched={Boolean(msg.metadata?.verified_qa_matched)}
+                        verifiedReference={msg.metadata?.verified_qa_reference || ""}
+                      />
                     )}
                   </div>
 

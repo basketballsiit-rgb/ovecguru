@@ -70,11 +70,12 @@ def record_chat_query(
     latency_ms: int = 0,
     had_error: bool = False,
     error_message: Optional[str] = None,
-) -> None:
-    """Persist one Q&A entry in an isolated DB session; failures never interrupt chat streaming."""
+    matched_verified_qa_id: Optional[int] = None,
+) -> Optional[int]:
+    """Persist one Q&A entry in an isolated DB session and return its ID; failures never interrupt chat."""
     clean_q = _clean_text(question_text, max_len=4000)
     if not clean_q:
-        return
+        return None
 
     clean_titles = [
         t for t in (_clean_text(title, max_len=500) for title in (cited_titles or [])) if t
@@ -97,8 +98,12 @@ def record_chat_query(
                 latency_ms=max(0, int(latency_ms or 0)),
                 had_error=bool(had_error),
                 error_message=_clean_text(error_message, max_len=1000),
+                matched_verified_qa_id=matched_verified_qa_id,
             )
             db.add(row)
             db.commit()
+            db.refresh(row)
+            return int(row.id)
     except Exception as exc:
         logger.debug("ChatQueryLog write skipped: %s", exc)
+        return None

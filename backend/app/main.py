@@ -13,6 +13,7 @@ from app.api.routes import (
     chat,
     documents,
     query_logs,
+    training,
     widgets,
 )
 from app.core.config import settings
@@ -58,6 +59,7 @@ app.include_router(chat.router)
 app.include_router(widgets.router)
 app.include_router(api_monitor.router)
 app.include_router(query_logs.router)
+app.include_router(training.router)
 
 
 @app.get("/api/health", tags=["System"])

@@ -89,6 +89,10 @@ def _serialize_log(row: ChatQueryLog) -> Dict[str, object]:
         "latency_ms": int(row.latency_ms or 0),
         "had_error": bool(row.had_error),
         "error_message": row.error_message,
+        "feedback_rating": row.feedback_rating,
+        "feedback_note": row.feedback_note,
+        "feedback_at": _to_th_dt(row.feedback_at).isoformat() if row.feedback_at else None,
+        "matched_verified_qa_id": row.matched_verified_qa_id,
         "created_at": _to_th_dt(row.created_at).isoformat(),
     }
 
@@ -99,6 +103,7 @@ def _apply_filters(
     q: Optional[str],
     source: Optional[str],
     status_filter: Optional[str],
+    feedback_filter: Optional[str] = None,
 ):
     if days > 0:
         cutoff = datetime.now(timezone.utc) - timedelta(days=days)
@@ -111,6 +116,12 @@ def _apply_filters(
         stmt = stmt.where(ChatQueryLog.grounded.is_(False))
     elif status_filter == "error":
         stmt = stmt.where(ChatQueryLog.had_error.is_(True))
+    if feedback_filter == "up":
+        stmt = stmt.where(ChatQueryLog.feedback_rating == "up")
+    elif feedback_filter == "down":
+        stmt = stmt.where(ChatQueryLog.feedback_rating == "down")
+    elif feedback_filter == "none":
+        stmt = stmt.where(ChatQueryLog.feedback_rating.is_(None))
     if q and q.strip():
         pattern = f"%{q.strip()}%"
         stmt = stmt.where(
@@ -119,6 +130,7 @@ def _apply_filters(
                 ChatQueryLog.answer_text.ilike(pattern),
                 ChatQueryLog.cited_documents.ilike(pattern),
                 ChatQueryLog.category_name.ilike(pattern),
+                ChatQueryLog.feedback_note.ilike(pattern),
             )
         )
     return stmt
@@ -152,6 +164,9 @@ def get_query_logs_summary(
     grounded_count = sum(1 for r in rows if r.grounded and not r.had_error)
     ungrounded_count = sum(1 for r in rows if not r.grounded)
     error_count = sum(1 for r in rows if r.had_error)
+    feedback_up_count = sum(1 for r in rows if r.feedback_rating == "up")
+    feedback_down_count = sum(1 for r in rows if r.feedback_rating == "down")
+    verified_qa_hits = sum(1 for r in rows if r.matched_verified_qa_id is not None)
     today_count = sum(1 for r in rows if _to_th_dt(r.created_at).strftime("%Y-%m-%d") == today_ymd)
 
     latencies = [int(r.latency_ms or 0) for r in rows if (r.latency_ms or 0) > 0]
@@ -243,6 +258,9 @@ def get_query_logs_summary(
             "error_count": error_count,
             "grounded_rate_percent": grounded_rate,
             "avg_latency_ms": avg_latency_ms,
+            "feedback_up_count": feedback_up_count,
+            "feedback_down_count": feedback_down_count,
+            "verified_qa_hits": verified_qa_hits,
         },
         "daily_series": daily_series,
         "by_source": by_source,
@@ -258,15 +276,16 @@ def list_query_logs(
     q: Optional[str] = Query(default=None),
     source: Optional[str] = Query(default=None),
     status_filter: Optional[str] = Query(default=None, alias="status"),
+    feedback_filter: Optional[str] = Query(default=None, alias="feedback"),
     limit: int = Query(default=30, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.KNOWLEDGE_ADMIN)),
 ) -> Dict[str, object]:
     """Return paginated searchable question & answer logs (newest first)."""
-    base_stmt = _apply_filters(select(ChatQueryLog), days, q, source, status_filter)
+    base_stmt = _apply_filters(select(ChatQueryLog), days, q, source, status_filter, feedback_filter)
     count_stmt = _apply_filters(
-        select(func.count(ChatQueryLog.id)), days, q, source, status_filter
+        select(func.count(ChatQueryLog.id)), days, q, source, status_filter, feedback_filter
     )
 
     total = int(db.scalar(count_stmt) or 0)
@@ -292,11 +311,12 @@ def export_query_logs_csv(
     q: Optional[str] = Query(default=None),
     source: Optional[str] = Query(default=None),
     status_filter: Optional[str] = Query(default=None, alias="status"),
+    feedback_filter: Optional[str] = Query(default=None, alias="feedback"),
     db: Session = Depends(get_db),
     _user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.KNOWLEDGE_ADMIN)),
 ) -> Response:
     """Export filtered Q&A logs as UTF-8 BOM CSV so Thai characters open crisply in Excel."""
-    stmt = _apply_filters(select(ChatQueryLog), days, q, source, status_filter)
+    stmt = _apply_filters(select(ChatQueryLog), days, q, source, status_filter, feedback_filter)
     rows = list(
         db.scalars(
             stmt.order_by(ChatQueryLog.created_at.desc(), ChatQueryLog.id.desc()).limit(10000)
@@ -316,6 +336,8 @@ def export_query_logs_csv(
             "คำถามจากผู้ใช้งาน",
             "คำตอบจากน้อง OVEC",
             "สถานะการตอบ",
+            "ผลประเมินผู้ใช้",
+            "ข้อเสนอแนะผู้ใช้",
             "คะแนนความตรง (%)",
             "เอกสารอ้างอิง",
             "เวลาตอบ (ms)",
@@ -331,6 +353,11 @@ def export_query_logs_csv(
             st_label = "พบเอกสารอ้างอิง"
         else:
             st_label = "ไม่พบเอกสาร (Knowledge Gap)"
+        fb_label = (
+            "ตรงประเด็น"
+            if r.feedback_rating == "up"
+            else ("ต้องปรับปรุง" if r.feedback_rating == "down" else "ยังไม่ประเมิน")
+        )
         cited = " | ".join(_parse_cited_docs(r.cited_documents))
         writer.writerow(
             [
@@ -341,6 +368,8 @@ def export_query_logs_csv(
                 r.question_text,
                 r.answer_text or (r.error_message or ""),
                 st_label,
+                fb_label,
+                r.feedback_note or "",
                 round(float(r.top_score or 0.0) * 100.0, 1),
                 cited,
                 int(r.latency_ms or 0),

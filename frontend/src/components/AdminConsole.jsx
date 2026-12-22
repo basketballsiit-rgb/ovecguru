@@ -7,6 +7,7 @@ import {
   Crown,
   FileUp,
   FolderTree,
+  GraduationCap,
   Lock,
   LogOut,
   MessageSquareText,
@@ -19,6 +20,7 @@ import AdminArchitectureTab from "./admin/AdminArchitectureTab";
 import AdminDocumentsTab from "./admin/AdminDocumentsTab";
 import AdminQueryLogsTab from "./admin/AdminQueryLogsTab";
 import AdminTaxonomyTab from "./admin/AdminTaxonomyTab";
+import AdminTrainingTab from "./admin/AdminTrainingTab";
 import AdminUsersTab from "./admin/AdminUsersTab";
 import AdminWidgetsTab from "./admin/AdminWidgetsTab";
 
@@ -31,6 +33,7 @@ const ROLE_LABELS = {
 
 const SUB_TABS = [
   { id: "documents", label: "คลังเอกสาร & นำเข้าข้อมูล RAG", icon: FileUp },
+  { id: "training", label: "ฝึกสอนน้อง OVEC (Q&A)", icon: GraduationCap },
   { id: "query_logs", label: "ประวัติคำถาม & สถิติ", icon: MessageSquareText },
   { id: "taxonomy", label: "กลุ่มประเภท & หมวดหมู่เอกสาร", icon: FolderTree },
   { id: "widgets", label: "เชื่อมต่อระบบอื่น (น้อง OVEC)", icon: Code2 },
@@ -48,6 +51,7 @@ export default function AdminConsole({
   const [session, setSession] = useState(null);
   const [primarySuperName, setPrimarySuperName] = useState("");
   const [subTab, setSubTab] = useState("documents");
+  const [draftTrainingLog, setDraftTrainingLog] = useState(null);
 
   // Login form
   const [email, setEmail] = useState("admin@ovec.go.th");
@@ -266,8 +270,26 @@ export default function AdminConsole({
         />
       )}
 
+      {subTab === "training" && (
+        <AdminTrainingTab
+          token={token}
+          user={user}
+          groups={groups}
+          categories={categories}
+          draftFromLog={draftTrainingLog}
+          onClearDraft={() => setDraftTrainingLog(null)}
+        />
+      )}
+
       {subTab === "query_logs" && (
-        <AdminQueryLogsTab token={token} user={user} />
+        <AdminQueryLogsTab
+          token={token}
+          user={user}
+          onPromoteToTraining={(logRow) => {
+            setDraftTrainingLog(logRow);
+            setSubTab("training");
+          }}
+        />
       )}
 
       {subTab === "taxonomy" && (
