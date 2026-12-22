@@ -8,11 +8,11 @@ import json
 import logging
 from typing import Dict, List, Tuple
 
-import bcrypt
 from sqlalchemy import func, inspect, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.security import hash_password, is_bcrypt_hash
 from app.db.base import Base
 from app.db.session import SessionLocal, engine
 
@@ -38,9 +38,17 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(me
 logger = logging.getLogger("ovec_guru.init_db")
 
 
-def hash_password(plain_password: str) -> str:
-    """Hash a password with bcrypt directly (compatible with bcrypt 4.x/5.x and Python 3.9-3.14)."""
-    return bcrypt.hashpw(plain_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+def ensure_all_users_hashed(db: Session) -> int:
+    """Audit all user rows and automatically upgrade any non-bcrypt password_hash to bcrypt ($2b$12)."""
+    upgraded = 0
+    for user in db.scalars(select(User)).all():
+        if user.password_hash and not is_bcrypt_hash(user.password_hash):
+            user.password_hash = hash_password(user.password_hash)
+            upgraded += 1
+    if upgraded > 0:
+        db.commit()
+        logger.warning("Upgraded %d legacy/unhashed user account(s) to bcrypt ($2b$12).", upgraded)
+    return upgraded
 
 DEFAULT_DOCUMENT_TAXONOMY: List[Tuple[str, str, List[Tuple[str, bool]]]] = [
     (
@@ -279,6 +287,7 @@ def ensure_runtime_schema() -> None:
     Base.metadata.create_all(bind=engine)
     ensure_incremental_columns()
     with SessionLocal() as db:
+        ensure_all_users_hashed(db)
         seed_default_widget(db)
 
 
@@ -293,6 +302,7 @@ def init_db() -> None:
         seed_governance_policy(db)
         seed_document_taxonomy(db)
         seed_primary_super_admin(db)
+        ensure_all_users_hashed(db)
         seed_default_widget(db)
 
     logger.info("OVEC GUIDE database initialization completed successfully.")

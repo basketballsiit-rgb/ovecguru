@@ -6,9 +6,16 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from app.models.user import UserRole, UserStatus
 
 
+class PublicKeyResponse(BaseModel):
+    key_id: str
+    algorithm: str
+    public_key_pem: str
+
+
 class LoginRequest(BaseModel):
     email: EmailStr
-    password: str = Field(..., min_length=1)
+    password: Optional[str] = Field(default=None, max_length=256)
+    password_encrypted: Optional[str] = Field(default=None, max_length=2048)
 
 
 class UserResponse(BaseModel):
@@ -21,6 +28,7 @@ class UserResponse(BaseModel):
     role: UserRole
     status: UserStatus
     is_primary_super: bool
+    password_hashed: bool = True
     created_at: datetime
     updated_at: datetime
 
@@ -56,7 +64,8 @@ class MeResponse(BaseModel):
 class UserCreateRequest(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=255)
     email: EmailStr
-    password: str = Field(..., min_length=6, max_length=128)
+    password: Optional[str] = Field(default=None, min_length=6, max_length=128)
+    password_encrypted: Optional[str] = Field(default=None, max_length=2048)
     department: str = Field(default="", max_length=255)
     role: UserRole = UserRole.COLLEGE_STAFF
     status: UserStatus = UserStatus.ACTIVE
@@ -66,6 +75,7 @@ class UserUpdateRequest(BaseModel):
     full_name: Optional[str] = Field(default=None, min_length=2, max_length=255)
     email: Optional[EmailStr] = None
     password: Optional[str] = Field(default=None, min_length=6, max_length=128)
+    password_encrypted: Optional[str] = Field(default=None, max_length=2048)
     department: Optional[str] = Field(default=None, max_length=255)
     role: Optional[UserRole] = None
     status: Optional[UserStatus] = None

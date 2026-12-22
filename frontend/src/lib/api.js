@@ -3,6 +3,8 @@
  * Automatically supports subpath deployments (e.g. https://service.npc.ac.th/ovec_guru/).
  */
 
+import { buildEncryptedPasswordFields, clearCachedPublicKey } from "./crypto";
+
 const API_BASE = (
   import.meta.env.VITE_API_BASE ??
   (import.meta.env.BASE_URL && import.meta.env.BASE_URL !== "/"
@@ -83,15 +85,51 @@ export async function fetchGroups() {
 }
 
 // ==============================================================================
-// Authentication & Session
+// Authentication & Session (RSA-OAEP-256 Transport Encryption + Backend bcrypt)
 // ==============================================================================
 
-export async function loginApi(email, password) {
-  const res = await fetch(apiUrl("/api/auth/login"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
+export async function fetchAuthPublicKeyApi() {
+  const res = await fetch(apiUrl("/api/auth/public-key"), { cache: "no-store" });
+  return handleJsonResponse(res, "ไม่สามารถดึงกุญแจเข้ารหัสจากระบบได้");
+}
+
+async function fetchWithEncryptedPassword(url, init, plainPassword, mergeBody) {
+  const pwFields = await buildEncryptedPasswordFields(
+    plainPassword,
+    fetchAuthPublicKeyApi,
+    false
+  );
+  let res = await fetch(url, {
+    ...init,
+    body: JSON.stringify(mergeBody(pwFields)),
   });
+
+  // If server rotated/reinitialized its RSA key while the tab stayed open, refresh & retry once
+  if (res.status === 400 && res.headers.get("x-auth-key-expired") === "1") {
+    clearCachedPublicKey();
+    const freshFields = await buildEncryptedPasswordFields(
+      plainPassword,
+      fetchAuthPublicKeyApi,
+      true
+    );
+    res = await fetch(url, {
+      ...init,
+      body: JSON.stringify(mergeBody(freshFields)),
+    });
+  }
+  return res;
+}
+
+export async function loginApi(email, password) {
+  const res = await fetchWithEncryptedPassword(
+    apiUrl("/api/auth/login"),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+    },
+    password,
+    (pwFields) => ({ email, ...pwFields })
+  );
   return handleJsonResponse(res, "เข้าสู่ระบบไม่สำเร็จ");
 }
 
@@ -273,19 +311,37 @@ export async function fetchUsersApi(token, { q, role, status } = {}) {
 }
 
 export async function createUserApi(token, payload) {
-  const res = await fetch(apiUrl("/api/admin/users"), {
-    method: "POST",
-    headers: authHeaders(token, { "Content-Type": "application/json" }),
-    body: JSON.stringify(payload),
-  });
+  const { password, ...rest } = payload || {};
+  const res = await fetchWithEncryptedPassword(
+    apiUrl("/api/admin/users"),
+    {
+      method: "POST",
+      headers: authHeaders(token, { "Content-Type": "application/json" }),
+    },
+    password || "",
+    (pwFields) => ({ ...rest, ...pwFields })
+  );
   return handleJsonResponse(res, "ไม่สามารถเพิ่มผู้ใช้งานได้");
 }
 
 export async function updateUserApi(token, userId, payload) {
+  const { password, ...rest } = payload || {};
+  if (password) {
+    const res = await fetchWithEncryptedPassword(
+      apiUrl(`/api/admin/users/${userId}`),
+      {
+        method: "PATCH",
+        headers: authHeaders(token, { "Content-Type": "application/json" }),
+      },
+      password,
+      (pwFields) => ({ ...rest, ...pwFields })
+    );
+    return handleJsonResponse(res, "ไม่สามารถแก้ไขผู้ใช้งานได้");
+  }
   const res = await fetch(apiUrl(`/api/admin/users/${userId}`), {
     method: "PATCH",
     headers: authHeaders(token, { "Content-Type": "application/json" }),
-    body: JSON.stringify(payload),
+    body: JSON.stringify(rest),
   });
   return handleJsonResponse(res, "ไม่สามารถแก้ไขผู้ใช้งานได้");
 }

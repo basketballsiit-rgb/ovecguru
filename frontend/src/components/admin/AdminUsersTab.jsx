@@ -465,6 +465,10 @@ export default function AdminUsersTab({
               placeholder={editingId ? "กรอกเฉพาะเมื่อต้องการตั้งรหัสใหม่" : "อย่างน้อย 6 ตัวอักษร"}
               className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-ovec-maroon focus:outline-none"
             />
+            <p className="mt-1 text-[11px] text-stone-500 flex items-center gap-1">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+              <span>เข้ารหัส RSA-OAEP ก่อนส่ง และบันทึกเป็น bcrypt Hash ($2b$12) ทุกบัญชี</span>
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -590,19 +594,29 @@ export default function AdminUsersTab({
                           {u.role}
                         </span>
                       </td>
-                      <td className="py-3 px-2">
-                        <span
-                          className={`inline-flex items-center gap-1.5 text-xs font-medium ${
-                            u.status === "active" ? "text-emerald-700" : "text-rose-700"
-                          }`}
-                        >
+                      <td className="py-3 px-2 space-y-1">
+                        <div>
                           <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              u.status === "active" ? "bg-emerald-600" : "bg-rose-600"
+                            className={`inline-flex items-center gap-1.5 text-xs font-medium ${
+                              u.status === "active" ? "text-emerald-700" : "text-rose-700"
                             }`}
-                          />
-                          {u.status === "active" ? "Active" : "Suspended"}
-                        </span>
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                u.status === "active" ? "bg-emerald-600" : "bg-rose-600"
+                              }`}
+                            />
+                            {u.status === "active" ? "Active" : "Suspended"}
+                          </span>
+                        </div>
+                        {u.password_hashed !== false && (
+                          <div>
+                            <span className="inline-flex items-center gap-1 rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800">
+                              <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
+                              bcrypt Hash
+                            </span>
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 pl-2 text-right whitespace-nowrap">
                         <button

@@ -179,8 +179,13 @@ export default function AdminConsole({
               disabled={loading}
               className="w-full rounded-lg bg-ovec-maroon hover:bg-ovec-dark text-white py-2.5 text-sm font-semibold transition-colors disabled:opacity-60"
             >
-              {loading ? "กำลังตรวจสอบสิทธิ์..." : "เข้าสู่ระบบผู้ดูแล (RAG Console)"}
+              {loading ? "กำลังเข้ารหัสและตรวจสอบสิทธิ์..." : "เข้าสู่ระบบผู้ดูแล (RAG Console)"}
             </button>
+
+            <div className="flex items-center justify-center gap-1.5 text-[11px] text-stone-400 pt-1">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" strokeWidth={1.75} />
+              <span>เข้ารหัสรหัสผ่านด้วย RSA-OAEP ก่อนส่ง และจัดเก็บแบบ bcrypt Hash ทุกบัญชี</span>
+            </div>
           </form>
         </div>
       </div>

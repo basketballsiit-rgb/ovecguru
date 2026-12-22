@@ -10,7 +10,11 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_governance_policy, require_roles
 from app.core.config import settings
-from app.core.security import hash_password
+from app.core.security import (
+    TransportDecryptError,
+    hash_password,
+    resolve_submitted_password,
+)
 from app.db.session import get_db
 from app.models import GovernancePolicy, User, UserRole, UserStatus
 from app.schemas.auth import (
@@ -107,10 +111,29 @@ def create_user(
             detail="อีเมลนี้ถูกใช้งานในระบบแล้ว",
         )
 
+    try:
+        plain_password = resolve_submitted_password(
+            password=payload.password,
+            password_encrypted=payload.password_encrypted,
+        )
+    except TransportDecryptError as exc:
+        headers = {"X-Auth-Key-Expired": "1"} if exc.key_mismatch else None
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+            headers=headers,
+        )
+
+    if not plain_password or len(plain_password) < 6 or len(plain_password) > 128:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="กรุณากำหนดรหัสผ่านความยาวอย่างน้อย 6 ตัวอักษร (สูงสุด 128 ตัวอักษร)",
+        )
+
     user = User(
         full_name=payload.full_name.strip(),
         email=normalized_email,
-        password_hash=hash_password(payload.password),
+        password_hash=hash_password(plain_password),
         department=payload.department.strip(),
         role=payload.role,
         status=payload.status,
@@ -171,8 +194,27 @@ def update_user(
         user.full_name = payload.full_name.strip()
     if payload.department is not None:
         user.department = payload.department.strip()
-    if payload.password is not None:
-        user.password_hash = hash_password(payload.password)
+
+    if payload.password_encrypted or payload.password is not None:
+        try:
+            plain_password = resolve_submitted_password(
+                password=payload.password,
+                password_encrypted=payload.password_encrypted,
+            )
+        except TransportDecryptError as exc:
+            headers = {"X-Auth-Key-Expired": "1"} if exc.key_mismatch else None
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+                headers=headers,
+            )
+        if plain_password:
+            if len(plain_password) < 6 or len(plain_password) > 128:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="รหัสผ่านใหม่ต้องมีความยาวอย่างน้อย 6 ตัวอักษร (สูงสุด 128 ตัวอักษร)",
+                )
+            user.password_hash = hash_password(plain_password)
 
     user.role = new_role
     user.status = new_status

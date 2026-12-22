@@ -2,8 +2,9 @@ import enum
 from datetime import datetime
 
 from sqlalchemy import Boolean, DateTime, Enum as SAEnum, Integer, String, func
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
+from app.core.security import hash_password, is_bcrypt_hash
 from app.db.base import Base
 
 
@@ -58,6 +59,19 @@ class User(Base):
     )
 
     documents = relationship("Document", back_populates="creator")
+
+    @validates("password_hash")
+    def _ensure_bcrypt_password_hash(self, _key: str, value: str) -> str:
+        """Guarantee that NO user password can ever be stored in plaintext in the database."""
+        if not value:
+            raise ValueError("password_hash cannot be empty")
+        if is_bcrypt_hash(value):
+            return value
+        return hash_password(value)
+
+    @property
+    def password_hashed(self) -> bool:
+        return is_bcrypt_hash(self.password_hash)
 
     def __repr__(self) -> str:
         return f"<User id={self.id} email={self.email!r} role={self.role.value!r}>"
