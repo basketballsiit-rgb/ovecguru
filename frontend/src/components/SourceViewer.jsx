@@ -1,23 +1,70 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookmarkCheck,
   CalendarDays,
   Download,
   FileText,
   FolderTree,
+  Loader2,
   X,
 } from "lucide-react";
-import { apiUrl } from "../lib/api";
+import { apiUrl, fetchDocumentDetailApi } from "../lib/api";
 import { formatThaiDate } from "../lib/format";
 
 export default function SourceViewer({ citation, onClose }) {
   const firstMatchRef = useRef(null);
+  const [fullChunks, setFullChunks] = useState(null);
+  const [loadingFull, setLoadingFull] = useState(false);
+
+  // Lazy-load the complete document chunks only when user opens SourceViewer on a truncated large manual
+  useEffect(() => {
+    setFullChunks(null);
+    if (!citation?.document_id || !citation.chunks_truncated) {
+      setLoadingFull(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadingFull(true);
+    fetchDocumentDetailApi(citation.document_id)
+      .then((detail) => {
+        if (cancelled || !Array.isArray(detail?.chunks)) return;
+        const matchedMap = new Map();
+        for (const ch of citation.chunks || []) {
+          if (ch.is_matched) {
+            matchedMap.set(ch.chunk_id, ch.score || 0);
+          }
+        }
+        const merged = detail.chunks.map((ch) => ({
+          chunk_id: ch.id,
+          chunk_index: ch.chunk_index,
+          clause_heading: ch.clause_heading,
+          content_text: ch.content_text,
+          score: matchedMap.get(ch.id) || 0,
+          is_matched: matchedMap.has(ch.id),
+        }));
+        setFullChunks(merged);
+      })
+      .catch(() => {
+        // Keep lightweight matched chunks visible if full fetch fails
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingFull(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [citation]);
+
+  const displayedChunks = useMemo(
+    () => fullChunks || citation?.chunks || [],
+    [fullChunks, citation]
+  );
 
   useEffect(() => {
     if (citation && firstMatchRef.current) {
       firstMatchRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
     }
-  }, [citation]);
+  }, [citation, fullChunks]);
 
   if (!citation) return null;
 
@@ -98,14 +145,20 @@ export default function SourceViewer({ citation, onClose }) {
         {/* Chunks Content with Signature Golden-Yellow Highlight on Matched Clauses */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-white">
           <div className="flex items-center justify-between text-xs text-stone-500 pb-1 tabular-nums">
-            <span>เนื้อหาเอกสารตามโครงสร้าง ({citation.chunks?.length || 0} ส่วน)</span>
+            <span className="inline-flex items-center gap-1.5">
+              เนื้อหาเอกสารตามโครงสร้าง (
+              {citation.total_chunk_count || displayedChunks.length} ส่วน)
+              {loadingFull && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-ovec-maroon" />
+              )}
+            </span>
             <span className="inline-flex items-center gap-1.5 text-amber-900 font-medium">
               <span className="w-2.5 h-2.5 rounded-sm bg-amber-300 border border-amber-500" />
               แถบสีเหลืองทอง = จุดอ้างอิง
             </span>
           </div>
 
-          {citation.chunks?.map((chunk) => {
+          {displayedChunks.map((chunk) => {
             const isMatched = Boolean(chunk.is_matched);
             let refProp = null;
             if (isMatched && !firstMatchAssigned) {

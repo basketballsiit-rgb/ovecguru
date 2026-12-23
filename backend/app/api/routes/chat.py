@@ -23,6 +23,7 @@ from app.services.rag import (
     build_citation_cards,
     build_grounded_messages,
     enforce_male_polite_stream,
+    expand_neighbor_chunks,
     hybrid_search_with_verified_qas,
     normalize_male_polite_text,
     record_knowledge_gap,
@@ -72,6 +73,12 @@ async def chat_stream(
         if grp is not None:
             scope_category_name = grp.name
 
+    history_dicts = (
+        [{"role": h.role, "content": h.content} for h in payload.history[-4:]]
+        if payload.history
+        else None
+    )
+
     set_ai_call_source(chat_source)
     matched_items, verified_matches, search_note = await hybrid_search_with_verified_qas(
         db=db,
@@ -80,6 +87,7 @@ async def chat_stream(
         group_id=payload.group_id,
         document_id=payload.document_id,
         top_k=payload.top_k,
+        history=history_dicts,
     )
 
     live_cfg = get_live_ai_config()
@@ -186,10 +194,12 @@ async def chat_stream(
 
     citation_cards = build_citation_cards(db, relevant_items)
     cited_titles = [str(c.get("title") or "").strip() for c in citation_cards if c.get("title")]
+    context_items = expand_neighbor_chunks(db, relevant_items, max_total=5)
     llm_messages = build_grounded_messages(
         payload.question,
-        relevant_items,
+        context_items,
         verified_qas=strong_verified,
+        history=history_dicts,
     )
 
     async def grounded_stream() -> AsyncGenerator[str, None]:

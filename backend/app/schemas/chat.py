@@ -3,6 +3,11 @@ from typing import List, Optional
 from pydantic import BaseModel, Field
 
 
+class ChatHistoryTurn(BaseModel):
+    role: str = Field(..., pattern="^(user|assistant)$")
+    content: str = Field(..., min_length=1, max_length=1500)
+
+
 class ChatStreamRequest(BaseModel):
     question: str = Field(..., min_length=2, max_length=2000)
     category_id: Optional[int] = None
@@ -10,6 +15,7 @@ class ChatStreamRequest(BaseModel):
     document_id: Optional[int] = None
     top_k: int = Field(default=5, ge=1, le=12)
     source: Optional[str] = Field(default="main_chat", max_length=64)
+    history: Optional[List[ChatHistoryTurn]] = Field(default=None, max_length=6)
 
 
 class CitationChunk(BaseModel):

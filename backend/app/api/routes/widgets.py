@@ -41,6 +41,7 @@ from app.services.rag import (
     build_citation_cards,
     build_grounded_messages,
     enforce_male_polite_stream,
+    expand_neighbor_chunks,
     hybrid_search_with_verified_qas,
     normalize_male_polite_text,
     record_knowledge_gap,
@@ -514,6 +515,12 @@ async def widget_chat_stream(
     widget_scope_label = _scope_label_for(widget)
     set_ai_call_source(widget_source)
 
+    history_dicts = (
+        [{"role": h.role, "content": h.content} for h in payload.history[-4:]]
+        if payload.history
+        else None
+    )
+
     # Run hybrid search strictly scoped to the widget's configured group/category (+ Verified Q&A)
     matched_items, verified_matches, search_note = await hybrid_search_with_verified_qas(
         db=db,
@@ -522,6 +529,7 @@ async def widget_chat_stream(
         group_id=widget.group_id if widget.category_id is None else None,
         document_id=payload.document_id,
         top_k=payload.top_k,
+        history=history_dicts,
     )
 
     live_cfg = get_live_ai_config()
@@ -632,12 +640,14 @@ async def widget_chat_stream(
 
     citation_cards = build_citation_cards(db, relevant_items)
     cited_titles = [str(c.get("title") or "").strip() for c in citation_cards if c.get("title")]
+    context_items = expand_neighbor_chunks(db, relevant_items, max_total=5)
     llm_messages = build_grounded_messages(
         question=payload.question,
-        matched_items=relevant_items,
+        matched_items=context_items,
         assistant_name=widget.mascot_name or "น้อง OVEC",
         system_context=f"{widget.name} ({widget_scope_label})",
         verified_qas=strong_verified,
+        history=history_dicts,
     )
 
     async def grounded_stream() -> AsyncGenerator[str, None]:

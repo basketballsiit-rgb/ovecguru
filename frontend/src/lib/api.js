@@ -636,6 +636,7 @@ export async function streamWidgetChatApi({
   documentId = null,
   parentOrigin = "",
   topK = 5,
+  history = null,
   signal,
   onMetadata,
   onToken,
@@ -654,6 +655,7 @@ export async function streamWidgetChatApi({
       document_id: documentId,
       parent_origin: parentOrigin || undefined,
       top_k: topK,
+      ...(Array.isArray(history) && history.length > 0 ? { history } : {}),
     }),
     signal,
   });
@@ -725,6 +727,7 @@ export async function streamChatApi({
   documentId = null,
   source = "main_chat",
   topK = 5,
+  history = null,
   signal,
   onMetadata,
   onToken,
@@ -740,6 +743,7 @@ export async function streamChatApi({
       document_id: documentId,
       source,
       top_k: topK,
+      ...(Array.isArray(history) && history.length > 0 ? { history } : {}),
     }),
     signal,
   });

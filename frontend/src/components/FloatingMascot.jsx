@@ -104,6 +104,10 @@ export default function FloatingMascot({ categories = [] }) {
     setInput("");
     const userMsgId = `fu-${Date.now()}`;
     const botMsgId = `fb-${Date.now() + 1}`;
+    const recentHistory = messages
+      .filter((m) => !m.streaming && (m.role === "user" || m.role === "assistant") && m.content?.trim())
+      .slice(-4)
+      .map((m) => ({ role: m.role, content: m.content.trim().slice(0, 600) }));
 
     setMessages((prev) => [
       ...prev,
@@ -128,6 +132,7 @@ export default function FloatingMascot({ categories = [] }) {
         question,
         categoryId: selectedCategoryId ? Number(selectedCategoryId) : null,
         source: "floating_mascot",
+        history: recentHistory,
         signal: controller.signal,
         onMetadata: (meta) => {
           setMessages((prev) =>
@@ -375,6 +380,7 @@ export default function FloatingMascot({ categories = [] }) {
                         {!msg.streaming && (
                           <AnswerFeedbackBar
                             queryLogId={msg.queryLogId}
+                            answerText={msg.content}
                             compact
                             verifiedMatched={Boolean(msg.metadata?.verified_qa_matched)}
                             verifiedReference={msg.metadata?.verified_qa_reference || ""}

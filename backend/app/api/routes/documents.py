@@ -59,6 +59,7 @@ from app.services.ai_client import (
 from app.services.chunker import chunk_thai_official_text
 from app.services.embed_queue import schedule_background_embedding
 from app.services.ocr import extract_document_text, sanitize_extracted_text, save_uploaded_file
+from app.services.rag import invalidate_rag_caches
 from app.services.usage_logger import set_ai_call_source
 
 logger = logging.getLogger("ovec_guru.documents")
@@ -383,6 +384,7 @@ async def commit_document_incremental(
         )
 
     # Automatically continue embedding any remaining chunks in the background
+    invalidate_rag_caches()
     if is_ai_configured() and embedded_count < len(prepared_chunks):
         schedule_background_embedding(new_doc.id)
 
@@ -604,6 +606,7 @@ def delete_document(
     file_path_str = doc.file_path
     db.delete(doc)
     db.commit()
+    invalidate_rag_caches()
 
     # Delete physical file from UPLOAD_DIR only if no other document record references it
     file_deleted = False
@@ -652,6 +655,7 @@ def update_document_status(
     doc.status = payload.status
     db.commit()
     db.refresh(doc)
+    invalidate_rag_caches()
 
     chunk_count = (
         db.scalar(select(func.count(DocumentChunk.id)).where(DocumentChunk.document_id == doc.id))

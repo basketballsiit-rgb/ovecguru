@@ -37,7 +37,7 @@ function MainApp() {
 
   useEffect(() => {
     loadTaxonomy();
-  }, [loadTaxonomy, activeTab]);
+  }, [loadTaxonomy]);
 
   return (
     <div className="min-h-screen flex flex-col bg-ovec-cream text-stone-800">

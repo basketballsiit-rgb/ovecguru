@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BadgeCheck, Check, SendHorizontal, ThumbsDown, ThumbsUp } from "lucide-react";
+import { BadgeCheck, Check, Copy, SendHorizontal, ThumbsDown, ThumbsUp } from "lucide-react";
 import { submitAnswerFeedbackApi } from "../lib/api";
 
 const QUICK_REASONS = [
@@ -10,6 +10,7 @@ const QUICK_REASONS = [
 
 export default function AnswerFeedbackBar({
   queryLogId,
+  answerText = "",
   compact = false,
   verifiedMatched = false,
   verifiedReference = "",
@@ -19,6 +20,19 @@ export default function AnswerFeedbackBar({
   const [showNoteBox, setShowNoteBox] = useState(false);
   const [note, setNote] = useState("");
   const [noteSent, setNoteSent] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = async () => {
+    const clean = (answerText || "").trim();
+    if (!clean) return;
+    try {
+      await navigator.clipboard.writeText(clean);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   const handleRate = async (nextRating) => {
     if (!queryLogId || saving) return;
@@ -60,7 +74,7 @@ export default function AnswerFeedbackBar({
     }
   };
 
-  if (!queryLogId && !verifiedMatched) return null;
+  if (!queryLogId && !verifiedMatched && !answerText?.trim()) return null;
 
   return (
     <div
@@ -80,57 +94,79 @@ export default function AnswerFeedbackBar({
           </span>
         ) : (
           <span className="text-[11px] text-stone-400">
-            คำตอบนี้ช่วยคุณได้ไหมครับ?
+            {queryLogId ? "คำตอบนี้ช่วยคุณได้ไหมครับ?" : ""}
           </span>
         )}
 
-        {/* Thumbs Up / Down Controls */}
-        {queryLogId && (
-          <div className="flex items-center gap-1.5">
+        {/* Copy + Thumbs Up / Down Controls */}
+        <div className="flex items-center gap-1.5">
+          {answerText?.trim() && (
             <button
               type="button"
-              disabled={saving}
-              onClick={() => handleRate("up")}
+              onClick={handleCopy}
               className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
-                rating === "up"
+                copied
                   ? "bg-emerald-50 border-emerald-300 text-emerald-800"
-                  : "bg-white border-stone-200 text-stone-600 hover:border-emerald-300 hover:text-emerald-700"
+                  : "bg-white border-stone-200 text-stone-600 hover:border-ovec-maroon/40 hover:text-ovec-maroon"
               }`}
-              title="คำตอบนี้ตรงประเด็นและเป็นประโยชน์"
+              title="คัดลอกคำตอบนี้"
             >
-              <ThumbsUp className="w-3 h-3" strokeWidth={1.75} />
-              <span>{compact ? "" : "ตรงประเด็น"}</span>
+              {copied ? (
+                <Check className="w-3 h-3" strokeWidth={1.75} />
+              ) : (
+                <Copy className="w-3 h-3" strokeWidth={1.75} />
+              )}
+              <span>{copied ? "คัดลอกแล้ว" : compact ? "" : "คัดลอก"}</span>
             </button>
+          )}
 
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => handleRate("down")}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
-                rating === "down"
-                  ? "bg-rose-50 border-rose-300 text-rose-800"
-                  : "bg-white border-stone-200 text-stone-600 hover:border-rose-300 hover:text-rose-700"
-              }`}
-              title="แจ้งผู้ดูแลเพื่อปรับปรุงคำตอบของน้อง OVEC"
-            >
-              <ThumbsDown className="w-3 h-3" strokeWidth={1.75} />
-              <span>{compact ? "" : "ต้องปรับปรุง"}</span>
-            </button>
+          {queryLogId && (
+            <>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => handleRate("up")}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                  rating === "up"
+                    ? "bg-emerald-50 border-emerald-300 text-emerald-800"
+                    : "bg-white border-stone-200 text-stone-600 hover:border-emerald-300 hover:text-emerald-700"
+                }`}
+                title="คำตอบนี้ตรงประเด็นและเป็นประโยชน์"
+              >
+                <ThumbsUp className="w-3 h-3" strokeWidth={1.75} />
+                <span>{compact ? "" : "ตรงประเด็น"}</span>
+              </button>
 
-            {rating === "up" && (
-              <span className="inline-flex items-center gap-0.5 text-[11px] text-emerald-700">
-                <Check className="w-3 h-3" />
-                ขอบคุณครับ
-              </span>
-            )}
-            {rating === "down" && noteSent && (
-              <span className="inline-flex items-center gap-0.5 text-[11px] text-ovec-maroon">
-                <Check className="w-3 h-3" />
-                ส่งแจ้งผู้ดูแลแล้วครับ
-              </span>
-            )}
-          </div>
-        )}
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => handleRate("down")}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors ${
+                  rating === "down"
+                    ? "bg-rose-50 border-rose-300 text-rose-800"
+                    : "bg-white border-stone-200 text-stone-600 hover:border-rose-300 hover:text-rose-700"
+                }`}
+                title="แจ้งผู้ดูแลเพื่อปรับปรุงคำตอบของน้อง OVEC"
+              >
+                <ThumbsDown className="w-3 h-3" strokeWidth={1.75} />
+                <span>{compact ? "" : "ต้องปรับปรุง"}</span>
+              </button>
+
+              {rating === "up" && (
+                <span className="inline-flex items-center gap-0.5 text-[11px] text-emerald-700">
+                  <Check className="w-3 h-3" />
+                  ขอบคุณครับ
+                </span>
+              )}
+              {rating === "down" && noteSent && (
+                <span className="inline-flex items-center gap-0.5 text-[11px] text-ovec-maroon">
+                  <Check className="w-3 h-3" />
+                  ส่งแจ้งผู้ดูแลแล้วครับ
+                </span>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
       {/* Optional compact reason panel when user clicks Thumbs Down */}

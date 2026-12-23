@@ -76,9 +76,15 @@ class WidgetPublicConfigResponse(BaseModel):
     is_active: bool
 
 
+class WidgetHistoryTurn(BaseModel):
+    role: str = Field(..., pattern="^(user|assistant)$")
+    content: str = Field(..., min_length=1, max_length=1500)
+
+
 class WidgetChatStreamRequest(BaseModel):
     widget_key: str = Field(..., min_length=4, max_length=64)
     question: str = Field(..., min_length=2, max_length=2000)
     document_id: Optional[int] = None
     parent_origin: Optional[str] = Field(default=None, max_length=500)
     top_k: int = Field(default=5, ge=1, le=8)
+    history: Optional[List[WidgetHistoryTurn]] = Field(default=None, max_length=6)

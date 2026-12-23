@@ -42,15 +42,71 @@ const SAMPLE_QUESTIONS = [
   },
 ];
 
+const CHAT_HISTORY_STORAGE_KEY = "ovec_guide_chat_history_v1";
+
+function loadSavedMessages() {
+  try {
+    const raw = localStorage.getItem(CHAT_HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((m) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string")
+      .slice(-24)
+      .map((m) => ({ ...m, streaming: false }));
+  } catch {
+    return [];
+  }
+}
+
+function buildHistoryTurns(msgs) {
+  return (msgs || [])
+    .filter((m) => !m.streaming && (m.role === "user" || m.role === "assistant") && m.content?.trim())
+    .slice(-4)
+    .map((m) => ({ role: m.role, content: m.content.trim().slice(0, 600) }));
+}
+
 export default function ChatInterface({ categories = [], categoriesLoading = false }) {
   const baseUrl = import.meta.env.BASE_URL || "/";
   const mascotFullSrc = `${baseUrl}assets/ovec-mascot.png`;
   const [avatarSrc, setAvatarSrc] = useState(`${baseUrl}assets/ovec-mascot-avatar.png`);
   const [selectedCategoryId, setSelectedCategoryId] = useState(null);
-  const [messages, setMessages] = useState([]);
+  const [messages, setMessages] = useState(() => loadSavedMessages());
   const [input, setInput] = useState("");
   const [isStreaming, setIsStreaming] = useState(false);
   const [activeSource, setActiveSource] = useState(null);
+
+  // Persist completed chat messages in browser localStorage so F5 reload never loses answers
+  useEffect(() => {
+    if (isStreaming) return;
+    try {
+      if (messages.length === 0) {
+        localStorage.removeItem(CHAT_HISTORY_STORAGE_KEY);
+        return;
+      }
+      const compact = messages.slice(-24).map((m) => {
+        if (m.role === "user") {
+          return { id: m.id, role: "user", content: m.content, categoryLabel: m.categoryLabel };
+        }
+        return {
+          id: m.id,
+          role: "assistant",
+          question: m.question,
+          content: m.content,
+          streaming: false,
+          traceStage: m.traceStage,
+          metadata: m.metadata,
+          error: m.error,
+          queryLogId: m.queryLogId || null,
+          selectedCitationDocId: null,
+          perDocAnswers: {},
+        };
+      });
+      localStorage.setItem(CHAT_HISTORY_STORAGE_KEY, JSON.stringify(compact));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [messages, isStreaming]);
 
   // Web Speech API (th-TH)
   const [isListening, setIsListening] = useState(false);
@@ -78,6 +134,11 @@ export default function ChatInterface({ categories = [], categoriesLoading = fal
     setMessages([]);
     setActiveSource(null);
     setSpeechHint("");
+    try {
+      localStorage.removeItem(CHAT_HISTORY_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
     textareaRef.current?.focus();
   };
 
@@ -148,6 +209,7 @@ export default function ChatInterface({ categories = [], categoriesLoading = fal
     const userMsgId = `u-${Date.now()}`;
     const botMsgId = `b-${Date.now() + 1}`;
     const selectedCategoryObj = categories.find((c) => c.id === selectedCategoryId);
+    const recentHistory = buildHistoryTurns(messages);
 
     setInput("");
     setSpeechHint("");
@@ -181,6 +243,7 @@ export default function ChatInterface({ categories = [], categoriesLoading = fal
       await streamChatApi({
         question: trimmed,
         categoryId: selectedCategoryId,
+        history: recentHistory,
         signal: controller.signal,
         onMetadata: (meta) => {
           setMessages((prev) =>
@@ -601,6 +664,7 @@ export default function ChatInterface({ categories = [], categoriesLoading = fal
                         {!activeView.streaming && !selectedCitationObj && (
                           <AnswerFeedbackBar
                             queryLogId={msg.queryLogId}
+                            answerText={activeView.content}
                             verifiedMatched={Boolean(meta?.verified_qa_matched)}
                             verifiedReference={meta?.verified_qa_reference || ""}
                           />

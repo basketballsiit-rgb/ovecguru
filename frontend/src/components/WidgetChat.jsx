@@ -123,6 +123,10 @@ export default function WidgetChat({ widgetKey, parentOrigin = "" }) {
     const userMsgId = `u-${Date.now()}`;
     const botMsgId = `b-${Date.now() + 1}`;
     const mascotLabel = config.mascot_name || "น้อง OVEC";
+    const recentHistory = messages
+      .filter((m) => !m.streaming && (m.role === "user" || m.role === "assistant") && m.content?.trim())
+      .slice(-4)
+      .map((m) => ({ role: m.role, content: m.content.trim().slice(0, 600) }));
 
     setMessages((prev) => [
       ...prev,
@@ -147,6 +151,7 @@ export default function WidgetChat({ widgetKey, parentOrigin = "" }) {
         widgetKey,
         question,
         parentOrigin,
+        history: recentHistory,
         signal: controller.signal,
         onMetadata: (meta) => {
           setMessages((prev) =>
@@ -416,6 +421,7 @@ export default function WidgetChat({ widgetKey, parentOrigin = "" }) {
                     {!msg.streaming && (
                       <AnswerFeedbackBar
                         queryLogId={msg.queryLogId}
+                        answerText={msg.content}
                         compact
                         verifiedMatched={Boolean(msg.metadata?.verified_qa_matched)}
                         verifiedReference={msg.metadata?.verified_qa_reference || ""}

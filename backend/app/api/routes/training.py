@@ -23,6 +23,7 @@ from app.models import (
 )
 from app.services.ai_client import AIClientError, create_embeddings, is_ai_configured
 from app.services.ocr import sanitize_extracted_text
+from app.services.rag import invalidate_rag_caches
 from app.services.usage_logger import set_ai_call_source
 
 logger = logging.getLogger("ovec_guru.training")
@@ -351,6 +352,7 @@ async def create_verified_qa(
         matching_gap.status = KnowledgeGapStatus.RESOLVED
 
     db.commit()
+    invalidate_rag_caches()
     loaded = db.scalar(
         select(VerifiedQA)
         .options(
@@ -416,6 +418,7 @@ async def update_verified_qa(
 
     qa.approved_by = current_user.id
     db.commit()
+    invalidate_rag_caches()
     db.expire_all()
     loaded = db.scalar(
         select(VerifiedQA)
@@ -481,4 +484,5 @@ def delete_verified_qa(
         )
     db.delete(qa)
     db.commit()
+    invalidate_rag_caches()
     return {"message": "ลบคำตอบรับรองเรียบร้อยแล้ว", "deleted_id": qa_id}
