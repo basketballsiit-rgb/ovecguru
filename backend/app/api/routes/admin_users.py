@@ -181,6 +181,7 @@ def create_user(
         role=payload.role,
         status=payload.status,
         is_primary_super=False,
+        must_change_password=bool(payload.must_change_password),
         permissions_json=permissions_json,
         allowed_group_ids_json=allowed_group_ids_json,
     )
@@ -196,7 +197,7 @@ def update_user(
     payload: UserUpdateRequest,
     db: Session = Depends(get_db),
     policy: GovernancePolicy = Depends(get_governance_policy),
-    _admin: User = Depends(super_admin_only),
+    admin_user: User = Depends(super_admin_only),
 ) -> UserResponse:
     """Update a user while strictly protecting the last active Super Admin and Primary Super Admin."""
     user = db.get(User, user_id)
@@ -241,6 +242,7 @@ def update_user(
     if payload.department is not None:
         user.department = payload.department.strip()
 
+    password_changed = False
     if payload.password_encrypted or payload.password is not None:
         try:
             plain_password = resolve_submitted_password(
@@ -261,6 +263,12 @@ def update_user(
                     detail="รหัสผ่านใหม่ต้องมีความยาวอย่างน้อย 6 ตัวอักษร (สูงสุด 128 ตัวอักษร)",
                 )
             user.password_hash = hash_password(plain_password)
+            password_changed = True
+
+    if payload.must_change_password is not None:
+        user.must_change_password = bool(payload.must_change_password)
+    elif password_changed and user.id != admin_user.id:
+        user.must_change_password = True
 
     user.role = new_role
     user.status = new_status

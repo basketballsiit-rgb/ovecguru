@@ -2,19 +2,24 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertCircle,
+  CheckCircle2,
   Code2,
   Cpu,
   Crown,
+  Eye,
+  EyeOff,
   FileUp,
   FolderTree,
   GraduationCap,
+  KeyRound,
   Lock,
   LogOut,
   MessageSquareText,
   ShieldCheck,
   Users,
+  X,
 } from "lucide-react";
-import { fetchMeApi, fetchUsersApi, loginApi } from "../lib/api";
+import { changePasswordApi, fetchMeApi, fetchUsersApi, loginApi } from "../lib/api";
 import AdminApiMonitorTab from "./admin/AdminApiMonitorTab";
 import AdminArchitectureTab from "./admin/AdminArchitectureTab";
 import AdminDocumentsTab from "./admin/AdminDocumentsTab";
@@ -96,6 +101,225 @@ function userHasPermission(user, permKey) {
   return Array.isArray(user.permissions) && user.permissions.includes(permKey);
 }
 
+function PasswordChangeForm({
+  token,
+  user,
+  forced = false,
+  onSuccess,
+  onCancel,
+  onLogout,
+}) {
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showCurrent, setShowCurrent] = useState(false);
+  const [showNew, setShowNew] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [errMsg, setErrMsg] = useState("");
+
+  const hasMinLen = newPassword.length >= 8;
+  const hasLetterAndDigit = /[A-Za-zก-๛]/.test(newPassword) && /[0-9]/.test(newPassword);
+  const differsFromCurrent = !newPassword || newPassword !== currentPassword;
+  const matchesConfirm = Boolean(confirmPassword) && newPassword === confirmPassword;
+  const canSubmit =
+    Boolean(currentPassword) &&
+    hasMinLen &&
+    hasLetterAndDigit &&
+    differsFromCurrent &&
+    matchesConfirm &&
+    !submitting;
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setErrMsg("");
+    if (!hasMinLen || !hasLetterAndDigit) {
+      setErrMsg("รหัสผ่านใหม่ต้องยาวอย่างน้อย 8 ตัวอักษร และมีทั้งตัวอักษรและตัวเลข");
+      return;
+    }
+    if (!differsFromCurrent) {
+      setErrMsg("รหัสผ่านใหม่ต้องไม่ซ้ำกับรหัสผ่านเดิม");
+      return;
+    }
+    if (!matchesConfirm) {
+      setErrMsg("การยืนยันรหัสผ่านใหม่ไม่ตรงกัน");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await changePasswordApi(token, { currentPassword, newPassword });
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      onSuccess(res);
+    } catch (err) {
+      setErrMsg(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      {forced && (
+        <div className="rounded-xl bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-xs text-amber-950 leading-relaxed">
+          บัญชี <strong>{user.email}</strong> ใช้รหัสผ่านเริ่มต้นที่ผู้ดูแลระบบตั้งให้ เพื่อความปลอดภัยของข้อมูลราชการ
+          กรุณาตั้งรหัสผ่านส่วนตัวใหม่ก่อนเข้าใช้งานระบบ
+        </div>
+      )}
+
+      {errMsg && (
+        <div className="rounded-lg bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-800 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+          <span>{errMsg}</span>
+        </div>
+      )}
+
+      <div>
+        <label className="block text-xs font-medium text-stone-700 mb-1.5">
+          {forced ? "รหัสผ่านเริ่มต้นที่ได้รับจากผู้ดูแลระบบ *" : "รหัสผ่านปัจจุบัน *"}
+        </label>
+        <div className="relative">
+          <input
+            type={showCurrent ? "text" : "password"}
+            required
+            autoComplete="current-password"
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            placeholder={forced ? "กรอกรหัสผ่านชั่วคราวที่ใช้เข้าสู่ระบบ" : "กรอกรหัสผ่านปัจจุบัน"}
+            className="w-full rounded-lg border border-stone-300 pl-3.5 pr-10 py-2 text-sm focus:outline-none focus:border-ovec-maroon focus:ring-2 focus:ring-ovec-maroon/15"
+          />
+          <button
+            type="button"
+            onClick={() => setShowCurrent((v) => !v)}
+            className="absolute right-2.5 top-2.5 text-stone-400 hover:text-stone-700"
+            tabIndex={-1}
+          >
+            {showCurrent ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+          </button>
+        </div>
+      </div>
+
+      <div>
+        <label className="block text-xs font-medium text-stone-700 mb-1.5">
+          รหัสผ่านใหม่ *
+        </label>
+        <div className="relative">
+          <input
+            type={showNew ? "text" : "password"}
+            required
+            minLength={8}
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="อย่างน้อย 8 ตัวอักษร (ตัวอักษร + ตัวเลข)"
+            className="w-full rounded-lg border border-stone-300 pl-3.5 pr-10 py-2 text-sm focus:outline-none focus:border-ovec-maroon focus:ring-2 focus:ring-ovec-maroon/15"
+          />
+          <button
+            type="button"
+            onClick={() => setShowNew((v) => !v)}
+            className="absolute right-2.5 top-2.5 text-stone-400 hover:text-stone-700"
+            tabIndex={-1}
+          >
+            {showNew ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+          </button>
+        </div>
+      </div>
+
+      <div>
+        <label className="block text-xs font-medium text-stone-700 mb-1.5">
+          ยืนยันรหัสผ่านใหม่ *
+        </label>
+        <div className="relative">
+          <input
+            type={showConfirm ? "text" : "password"}
+            required
+            minLength={8}
+            autoComplete="new-password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            placeholder="กรอกรหัสผ่านใหม่อีกครั้ง"
+            className="w-full rounded-lg border border-stone-300 pl-3.5 pr-10 py-2 text-sm focus:outline-none focus:border-ovec-maroon focus:ring-2 focus:ring-ovec-maroon/15"
+          />
+          <button
+            type="button"
+            onClick={() => setShowConfirm((v) => !v)}
+            className="absolute right-2.5 top-2.5 text-stone-400 hover:text-stone-700"
+            tabIndex={-1}
+          >
+            {showConfirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Live Password Policy Checklist */}
+      <div className="rounded-xl bg-ovec-paper border border-stone-200 p-3 space-y-1.5 text-[11px]">
+        {[
+          { ok: hasMinLen, text: "ความยาวอย่างน้อย 8 ตัวอักษร" },
+          { ok: hasLetterAndDigit, text: "ประกอบด้วยตัวอักษรและตัวเลขอย่างน้อยอย่างละ 1 ตัว" },
+          { ok: Boolean(newPassword) && differsFromCurrent, text: "ไม่ซ้ำกับรหัสผ่านเดิม" },
+          { ok: matchesConfirm, text: "ยืนยันรหัสผ่านใหม่ตรงกัน" },
+        ].map((rule, idx) => (
+          <div
+            key={idx}
+            className={`flex items-center gap-1.5 ${
+              rule.ok ? "text-emerald-700 font-medium" : "text-stone-500"
+            }`}
+          >
+            <CheckCircle2
+              className={`w-3.5 h-3.5 shrink-0 ${
+                rule.ok ? "text-emerald-600" : "text-stone-300"
+              }`}
+              strokeWidth={2}
+            />
+            <span>{rule.text}</span>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex flex-col sm:flex-row items-center gap-2 pt-1">
+        <button
+          type="submit"
+          disabled={!canSubmit}
+          className="w-full rounded-lg bg-ovec-maroon hover:bg-ovec-dark disabled:bg-stone-300 text-white py-2.5 px-4 text-sm font-semibold transition-colors"
+        >
+          {submitting
+            ? "กำลังเข้ารหัสและบันทึก..."
+            : forced
+            ? "บันทึกรหัสผ่านใหม่และเข้าสู่ระบบ"
+            : "ยืนยันเปลี่ยนรหัสผ่าน"}
+        </button>
+
+        {forced && onLogout && (
+          <button
+            type="button"
+            onClick={onLogout}
+            className="w-full sm:w-auto shrink-0 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 px-4 py-2.5 text-xs font-medium text-stone-700 transition-colors"
+          >
+            ออกจากระบบ
+          </button>
+        )}
+
+        {!forced && onCancel && (
+          <button
+            type="button"
+            onClick={onCancel}
+            className="w-full sm:w-auto shrink-0 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 px-4 py-2.5 text-xs font-medium text-stone-700 transition-colors"
+          >
+            ยกเลิก
+          </button>
+        )}
+      </div>
+
+      <div className="flex items-center justify-center gap-1.5 text-[11px] text-stone-500 pt-0.5">
+        <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" strokeWidth={1.75} />
+        <span>เข้ารหัส RSA-OAEP ก่อนส่ง และจัดเก็บแบบ bcrypt Hash ($2b$12) ทันที</span>
+      </div>
+    </form>
+  );
+}
+
 export default function AdminConsole({
   groups,
   categories,
@@ -106,6 +330,8 @@ export default function AdminConsole({
   const [primarySuperName, setPrimarySuperName] = useState("");
   const [subTab, setSubTab] = useState("documents");
   const [draftTrainingLog, setDraftTrainingLog] = useState(null);
+  const [showChangePwModal, setShowChangePwModal] = useState(false);
+  const [pwSuccessToast, setPwSuccessToast] = useState("");
 
   // Login form
   const [email, setEmail] = useState("admin@ovec.go.th");
@@ -120,7 +346,7 @@ export default function AdminConsole({
       setSession(meData);
       if (meData.user?.is_primary_super) {
         setPrimarySuperName(meData.user.full_name);
-      } else if (meData.user?.role === "super_admin") {
+      } else if (meData.user?.role === "super_admin" && !meData.user?.must_change_password) {
         const usersRes = await fetchUsersApi(token, { role: "super_admin" }).catch(() => null);
         const primary = usersRes?.items?.find((u) => u.is_primary_super);
         if (primary) setPrimarySuperName(primary.full_name);
@@ -197,6 +423,21 @@ export default function AdminConsole({
     setToken("");
     setSession(null);
     setPrimarySuperName("");
+    setShowChangePwModal(false);
+    setPwSuccessToast("");
+  };
+
+  const handlePasswordChanged = (res) => {
+    if (res?.access_token) {
+      localStorage.setItem("ovec_guru_token", res.access_token);
+      setToken(res.access_token);
+    }
+    if (res?.user && res?.governance_policy) {
+      setSession({ user: res.user, governance_policy: res.governance_policy });
+    }
+    setShowChangePwModal(false);
+    setPwSuccessToast(res?.message || "เปลี่ยนรหัสผ่านใหม่และเข้ารหัสแบบ bcrypt Hash เรียบร้อยแล้ว");
+    setTimeout(() => setPwSuccessToast(""), 6000);
   };
 
   const baseUrl = import.meta.env.BASE_URL || "/";
@@ -285,8 +526,58 @@ export default function AdminConsole({
   const { user, governance_policy: policy } = session;
   const canAccessTraining = userHasPermission(user, "training");
 
+  // Force password change gate before allowing access to any RAG Console tab
+  if (user.must_change_password) {
+    return (
+      <div className="max-w-md mx-auto px-4 py-8 sm:py-12 w-full">
+        <div className="rounded-2xl bg-white border border-stone-200 border-t-[3px] border-t-ovec-gold shadow-card overflow-hidden">
+          <div className="px-6 pt-6 pb-4 border-b border-stone-100 bg-ovec-paper/70">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-ovec-maroon text-amber-300 flex items-center justify-center shrink-0">
+                <KeyRound className="w-5 h-5" strokeWidth={1.75} />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-ovec-maroon">
+                  บังคับเปลี่ยนรหัสผ่านครั้งแรก
+                </div>
+                <h2 className="text-base sm:text-lg font-semibold text-stone-900 truncate">
+                  ตั้งรหัสผ่านใหม่สำหรับ {user.full_name}
+                </h2>
+              </div>
+            </div>
+          </div>
+
+          <div className="p-6">
+            <PasswordChangeForm
+              token={token}
+              user={user}
+              forced
+              onSuccess={handlePasswordChanged}
+              onLogout={handleLogout}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="max-w-[1440px] w-full mx-auto px-3 sm:px-6 py-5 space-y-5">
+      {pwSuccessToast && (
+        <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs sm:text-sm text-emerald-900 flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" strokeWidth={1.75} />
+            {pwSuccessToast}
+          </span>
+          <button
+            type="button"
+            onClick={() => setPwSuccessToast("")}
+            className="text-emerald-700 hover:text-emerald-950"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
       {/* Authenticated Admin Header Bar + Scope Badge + Dynamic Authorized Sub-Tabs */}
       <div className="rounded-2xl bg-white border border-stone-200 shadow-card overflow-hidden">
         <div className="px-4 sm:px-5 py-3.5 bg-ovec-paper border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
@@ -328,14 +619,24 @@ export default function AdminConsole({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 px-3 py-1.5 text-xs font-medium text-stone-700 transition-colors"
-          >
-            <LogOut className="w-3.5 h-3.5 text-ovec-maroon" strokeWidth={1.75} />
-            ออกจากระบบ
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowChangePwModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 px-3 py-1.5 text-xs font-medium text-stone-700 transition-colors"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-ovec-maroon" strokeWidth={1.75} />
+              เปลี่ยนรหัสผ่าน
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 px-3 py-1.5 text-xs font-medium text-stone-700 transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5 text-ovec-maroon" strokeWidth={1.75} />
+              ออกจากระบบ
+            </button>
+          </div>
         </div>
 
         {/* Dynamic Sub-Tabs Navigation (fits all tabs on one screen without clipping) */}
@@ -456,6 +757,36 @@ export default function AdminConsole({
 
       {visibleTabs.some((t) => t.id === "architecture") && subTab === "architecture" && (
         <AdminArchitectureTab token={token} user={user} />
+      )}
+
+      {/* Voluntary Change Password Modal */}
+      {showChangePwModal && (
+        <div className="fixed inset-0 z-50 bg-stone-900/45 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white border border-stone-200 border-t-[3px] border-t-ovec-maroon shadow-xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-ovec-paper border-b border-stone-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-stone-900">
+                <KeyRound className="w-4 h-4 text-ovec-maroon" strokeWidth={1.75} />
+                เปลี่ยนรหัสผ่านส่วนตัว
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowChangePwModal(false)}
+                className="p-1 rounded-lg text-stone-500 hover:bg-stone-100 hover:text-stone-900"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5">
+              <PasswordChangeForm
+                token={token}
+                user={user}
+                forced={false}
+                onSuccess={handlePasswordChanged}
+                onCancel={() => setShowChangePwModal(false)}
+              />
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

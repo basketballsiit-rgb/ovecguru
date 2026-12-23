@@ -53,6 +53,7 @@ class User(Base):
         index=True,
     )
     is_primary_super: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     # Optional per-user granular menu permissions (JSON list of keys; NULL = use role defaults)
     permissions_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     # Optional department scope (JSON list of document_group IDs; NULL/empty = all groups)

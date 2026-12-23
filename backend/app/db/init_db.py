@@ -255,9 +255,11 @@ def ensure_incremental_columns() -> None:
 
         if insp.has_table("users"):
             u_cols = {c["name"] for c in insp.get_columns("users")}
+            bool_default = "BOOLEAN NOT NULL DEFAULT FALSE" if engine.dialect.name == "postgresql" else "BOOLEAN NOT NULL DEFAULT 0"
             for col_name, col_type in (
                 ("permissions_json", "TEXT"),
                 ("allowed_group_ids_json", "TEXT"),
+                ("must_change_password", bool_default),
             ):
                 if col_name not in u_cols:
                     with engine.begin() as conn:

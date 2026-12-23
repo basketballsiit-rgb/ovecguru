@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  Copy,
   Crown,
+  Eye,
+  EyeOff,
   FolderTree,
+  KeyRound,
   Pencil,
+  RefreshCw,
   Save,
   Search,
   ShieldCheck,
@@ -119,6 +125,28 @@ function resolveRolePreset(roleValue, roleDefaults, policy) {
   return base;
 }
 
+function generateTempPassword(length = 10) {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghijkmnpqrstuvwxyz";
+  const digits = "23456789";
+  const all = upper + lower + digits;
+  const pick = (pool) => {
+    if (typeof window !== "undefined" && window.crypto?.getRandomValues) {
+      const arr = new Uint32Array(1);
+      window.crypto.getRandomValues(arr);
+      return pool[arr[0] % pool.length];
+    }
+    return pool[Math.floor(Math.random() * pool.length)];
+  };
+  const chars = [pick(upper), pick(lower), pick(digits), pick(digits)];
+  while (chars.length < length) chars.push(pick(all));
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return `Ovec${chars.slice(0, 6).join("")}`;
+}
+
 export default function AdminUsersTab({
   token,
   user,
@@ -145,6 +173,9 @@ export default function AdminUsersTab({
   const [email, setEmail] = useState("");
   const [department, setDepartment] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [copiedTempPw, setCopiedTempPw] = useState(false);
+  const [mustChangePassword, setMustChangePassword] = useState(true);
   const [role, setRole] = useState("knowledge_admin");
   const [status, setStatus] = useState("active");
 
@@ -248,6 +279,9 @@ export default function AdminUsersTab({
     setEmail("");
     setDepartment("");
     setPassword("");
+    setShowPassword(false);
+    setCopiedTempPw(false);
+    setMustChangePassword(true);
     setRole("knowledge_admin");
     setStatus("active");
     setUseDefaultPermissions(true);
@@ -305,6 +339,7 @@ export default function AdminUsersTab({
           department: department.trim(),
           role,
           status,
+          must_change_password: mustChangePassword,
           use_default_permissions: role === "super_admin" ? true : useDefaultPermissions,
           permissions:
             role === "super_admin" || useDefaultPermissions ? null : selectedPermissions,
@@ -324,13 +359,16 @@ export default function AdminUsersTab({
           password: password.trim(),
           role,
           status,
+          must_change_password: mustChangePassword,
           permissions:
             role === "super_admin" || useDefaultPermissions ? null : selectedPermissions,
           allowed_group_ids: groupScopePayload,
         });
         setNotice({
           type: "success",
-          text: "เพิ่มบัญชีผู้ใช้งานและกำหนดสิทธิ์เรียบร้อยแล้ว",
+          text: mustChangePassword
+            ? "เพิ่มบัญชีผู้ใช้งานเรียบร้อยแล้ว (ระบบจะบังคับให้เปลี่ยนรหัสผ่านเมื่อเข้าสู่ระบบครั้งแรก)"
+            : "เพิ่มบัญชีผู้ใช้งานและกำหนดสิทธิ์เรียบร้อยแล้ว",
         });
       }
       resetUserForm();
@@ -348,6 +386,9 @@ export default function AdminUsersTab({
     setEmail(u.email);
     setDepartment(u.department || "");
     setPassword("");
+    setShowPassword(false);
+    setCopiedTempPw(false);
+    setMustChangePassword(Boolean(u.must_change_password));
     setRole(u.role);
     setStatus(u.status);
 
@@ -539,25 +580,93 @@ export default function AdminUsersTab({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-700 mb-1">
-                รหัสผ่าน {editingId ? "(เว้นว่างหากไม่เปลี่ยน)" : "*"}
-              </label>
-              <input
-                type="password"
-                required={!editingId}
-                minLength={6}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={editingId ? "กรอกเฉพาะเมื่อเปลี่ยนรหัส" : "อย่างน้อย 6 ตัวอักษร"}
-                className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm focus:border-ovec-maroon focus:outline-none"
-              />
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <label className="block text-xs font-semibold text-stone-700">
+                  {editingId ? "ตั้งรหัสผ่านใหม่ (เว้นว่างหากไม่เปลี่ยน)" : "รหัสผ่านเริ่มต้น *"}
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const tempPw = generateTempPassword();
+                    setPassword(tempPw);
+                    setShowPassword(true);
+                    setMustChangePassword(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-ovec-maroon hover:underline"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  สุ่มรหัสชั่วคราว
+                </button>
+              </div>
+              <div className="relative">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  required={!editingId}
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setPassword(val);
+                    if (editingId && val.trim()) {
+                      setMustChangePassword(true);
+                    }
+                  }}
+                  placeholder={editingId ? "กรอกเฉพาะเมื่อต้องการรีเซ็ตรหัส" : "อย่างน้อย 6 ตัวอักษร"}
+                  className="w-full rounded-xl border border-stone-300 pl-3 pr-16 py-2 text-sm focus:border-ovec-maroon focus:outline-none"
+                />
+                <div className="absolute right-2 top-2 flex items-center gap-1">
+                  {password && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(password);
+                          setCopiedTempPw(true);
+                          setTimeout(() => setCopiedTempPw(false), 1800);
+                        } catch {
+                          // ignore
+                        }
+                      }}
+                      title="คัดลอกรหัสผ่านเริ่มต้น"
+                      className="p-1 text-stone-400 hover:text-ovec-maroon"
+                    >
+                      {copiedTempPw ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    title={showPassword ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}
+                    className="p-1 text-stone-400 hover:text-stone-700"
+                  >
+                    {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
-          <p className="text-[11px] text-stone-500 flex items-center gap-1 -mt-1">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" strokeWidth={1.75} />
-            <span>เข้ารหัส RSA-OAEP ก่อนส่ง และจัดเก็บเป็น bcrypt Hash ($2b$12) ทุกบัญชี</span>
-          </p>
+          <div className="space-y-1.5 -mt-1">
+            <label className="flex items-start gap-2 rounded-lg bg-amber-50/70 border border-amber-200/80 px-2.5 py-2 text-xs text-amber-950 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={mustChangePassword}
+                onChange={(e) => setMustChangePassword(e.target.checked)}
+                className="mt-0.5 rounded border-amber-300 text-ovec-maroon focus:ring-ovec-maroon"
+              />
+              <span className="leading-snug">
+                <strong>บังคับเปลี่ยนรหัสผ่านเมื่อเข้าสู่ระบบครั้งแรก</strong> (แนะนำสำหรับบัญชีที่ตั้งรหัสเริ่มต้นให้)
+              </span>
+            </label>
+            <p className="text-[11px] text-stone-500 flex items-center gap-1">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" strokeWidth={1.75} />
+              <span>เข้ารหัส RSA-OAEP ก่อนส่ง และจัดเก็บเป็น bcrypt Hash ($2b$12) ทุกบัญชี</span>
+            </p>
+          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -973,6 +1082,14 @@ export default function AdminUsersTab({
                               <span className="inline-flex items-center gap-1 rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800">
                                 <ShieldCheck className="w-2.5 h-2.5 shrink-0" />
                                 bcrypt Hash
+                              </span>
+                            </div>
+                          )}
+                          {u.must_change_password && (
+                            <div>
+                              <span className="inline-flex items-center gap-1 rounded bg-amber-50 border border-amber-200 px-1.5 py-0.5 text-[10px] font-medium text-amber-900">
+                                <KeyRound className="w-2.5 h-2.5 shrink-0" />
+                                รอเปลี่ยนรหัสครั้งแรก
                               </span>
                             </div>
                           )}

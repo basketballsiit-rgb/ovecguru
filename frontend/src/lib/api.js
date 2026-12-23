@@ -3,7 +3,11 @@
  * Automatically supports subpath deployments (e.g. https://service.npc.ac.th/ovec_guru/).
  */
 
-import { buildEncryptedPasswordFields, clearCachedPublicKey } from "./crypto";
+import {
+  buildEncryptedNamedField,
+  buildEncryptedPasswordFields,
+  clearCachedPublicKey,
+} from "./crypto";
 
 const API_BASE = (
   import.meta.env.VITE_API_BASE ??
@@ -136,6 +140,43 @@ export async function loginApi(email, password) {
 export async function fetchMeApi(token) {
   const res = await fetch(apiUrl("/api/auth/me"), { headers: authHeaders(token) });
   return handleJsonResponse(res, "Session หมดอายุ");
+}
+
+export async function changePasswordApi(token, { currentPassword, newPassword }) {
+  const buildBody = async (forceRefresh = false) => {
+    const curFields = await buildEncryptedNamedField(
+      currentPassword,
+      "current_password",
+      "current_password_encrypted",
+      fetchAuthPublicKeyApi,
+      forceRefresh
+    );
+    const newFields = await buildEncryptedNamedField(
+      newPassword,
+      "new_password",
+      "new_password_encrypted",
+      fetchAuthPublicKeyApi,
+      false
+    );
+    return JSON.stringify({ ...curFields, ...newFields });
+  };
+
+  let res = await fetch(apiUrl("/api/auth/change-password"), {
+    method: "POST",
+    headers: authHeaders(token, { "Content-Type": "application/json" }),
+    body: await buildBody(false),
+  });
+
+  if (res.status === 400 && res.headers.get("x-auth-key-expired") === "1") {
+    clearCachedPublicKey();
+    res = await fetch(apiUrl("/api/auth/change-password"), {
+      method: "POST",
+      headers: authHeaders(token, { "Content-Type": "application/json" }),
+      body: await buildBody(true),
+    });
+  }
+
+  return handleJsonResponse(res, "ไม่สามารถเปลี่ยนรหัสผ่านได้");
 }
 
 // ==============================================================================

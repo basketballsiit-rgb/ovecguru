@@ -90,6 +90,7 @@ def serialize_user_response(user: User, policy: Optional[GovernancePolicy] = Non
         role=user.role,
         status=user.status,
         is_primary_super=user.is_primary_super,
+        must_change_password=bool(user.must_change_password),
         password_hashed=user.password_hashed,
         permissions=get_effective_permissions(user, policy),
         custom_permissions=user.custom_permissions,
@@ -99,11 +100,11 @@ def serialize_user_response(user: User, policy: Optional[GovernancePolicy] = Non
     )
 
 
-def get_current_user(
+def get_current_user_allow_password_change(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
-    """Authenticate caller from Bearer JWT and verify active account status."""
+    """Authenticate caller from Bearer JWT and verify active account status (allows first-login password change)."""
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -140,6 +141,19 @@ def get_current_user(
             detail="บัญชีผู้ใช้งานนี้ถูกระงับสิทธิ์การใช้งาน",
         )
     return user
+
+
+def get_current_user(
+    current_user: User = Depends(get_current_user_allow_password_change),
+) -> User:
+    """Enforce active authentication AND block all protected APIs until first-login password change is completed."""
+    if current_user.must_change_password:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="กรุณาเปลี่ยนรหัสผ่านใหม่ก่อนเข้าใช้งานระบบ (บังคับเปลี่ยนรหัสผ่านเมื่อเข้าสู่ระบบครั้งแรก)",
+            headers={"X-Must-Change-Password": "1"},
+        )
+    return current_user
 
 
 def require_roles(*allowed_roles: UserRole) -> Callable[[User], User]:

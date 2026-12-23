@@ -28,6 +28,7 @@ class UserResponse(BaseModel):
     role: UserRole
     status: UserStatus
     is_primary_super: bool
+    must_change_password: bool = False
     password_hashed: bool = True
     permissions: List[str] = Field(default_factory=list)
     custom_permissions: Optional[List[str]] = None
@@ -64,6 +65,21 @@ class MeResponse(BaseModel):
     governance_policy: GovernancePolicyResponse
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: Optional[str] = Field(default=None, max_length=256)
+    current_password_encrypted: Optional[str] = Field(default=None, max_length=2048)
+    new_password: Optional[str] = Field(default=None, max_length=256)
+    new_password_encrypted: Optional[str] = Field(default=None, max_length=2048)
+
+
+class ChangePasswordResponse(BaseModel):
+    message: str
+    access_token: str
+    token_type: str = "bearer"
+    user: UserResponse
+    governance_policy: GovernancePolicyResponse
+
+
 class UserCreateRequest(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=255)
     email: EmailStr
@@ -72,6 +88,7 @@ class UserCreateRequest(BaseModel):
     department: str = Field(default="", max_length=255)
     role: UserRole = UserRole.COLLEGE_STAFF
     status: UserStatus = UserStatus.ACTIVE
+    must_change_password: bool = True
     permissions: Optional[List[str]] = None
     allowed_group_ids: Optional[List[int]] = None
 
@@ -84,6 +101,7 @@ class UserUpdateRequest(BaseModel):
     department: Optional[str] = Field(default=None, max_length=255)
     role: Optional[UserRole] = None
     status: Optional[UserStatus] = None
+    must_change_password: Optional[bool] = None
     permissions: Optional[List[str]] = None
     use_default_permissions: Optional[bool] = None
     allowed_group_ids: Optional[List[int]] = None

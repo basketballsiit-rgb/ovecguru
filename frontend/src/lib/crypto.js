@@ -62,6 +62,33 @@ async function getImportedPublicKey(fetchPublicKeyFn, forceRefresh = false) {
 }
 
 /**
+ * Encrypt a plaintext secret into an `enc_v1:<key_id>:<base64>` envelope under custom field names.
+ */
+export async function buildEncryptedNamedField(
+  plainValue,
+  plainKey,
+  encryptedKey,
+  fetchPublicKeyFn,
+  forceRefresh = false
+) {
+  if (!plainValue) return {};
+  if (!isWebCryptoAvailable()) {
+    return { [plainKey]: plainValue };
+  }
+  const { keyId, cryptoKey } = await getImportedPublicKey(fetchPublicKeyFn, forceRefresh);
+  const encoded = new TextEncoder().encode(plainValue);
+  const encryptedBuf = await window.crypto.subtle.encrypt(
+    { name: "RSA-OAEP" },
+    cryptoKey,
+    encoded
+  );
+  const b64 = arrayBufferToBase64(encryptedBuf);
+  return {
+    [encryptedKey]: `enc_v1:${keyId}:${b64}`,
+  };
+}
+
+/**
  * Encrypt a plaintext password into an `enc_v1:<key_id>:<base64>` envelope.
  * Returns `{ password_encrypted }` on HTTPS/localhost (no `password` field sent at all!).
  */
@@ -70,20 +97,11 @@ export async function buildEncryptedPasswordFields(
   fetchPublicKeyFn,
   forceRefresh = false
 ) {
-  if (!plainPassword) return {};
-  if (!isWebCryptoAvailable()) {
-    // Plain non-localhost HTTP fallback (e.g. local LAN test without HTTPS)
-    return { password: plainPassword };
-  }
-  const { keyId, cryptoKey } = await getImportedPublicKey(fetchPublicKeyFn, forceRefresh);
-  const encoded = new TextEncoder().encode(plainPassword);
-  const encryptedBuf = await window.crypto.subtle.encrypt(
-    { name: "RSA-OAEP" },
-    cryptoKey,
-    encoded
+  return buildEncryptedNamedField(
+    plainPassword,
+    "password",
+    "password_encrypted",
+    fetchPublicKeyFn,
+    forceRefresh
   );
-  const b64 = arrayBufferToBase64(encryptedBuf);
-  return {
-    password_encrypted: `enc_v1:${keyId}:${b64}`,
-  };
 }
