@@ -29,6 +29,9 @@ class UserResponse(BaseModel):
     status: UserStatus
     is_primary_super: bool
     password_hashed: bool = True
+    permissions: List[str] = Field(default_factory=list)
+    custom_permissions: Optional[List[str]] = None
+    allowed_group_ids: List[int] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
 
@@ -69,6 +72,8 @@ class UserCreateRequest(BaseModel):
     department: str = Field(default="", max_length=255)
     role: UserRole = UserRole.COLLEGE_STAFF
     status: UserStatus = UserStatus.ACTIVE
+    permissions: Optional[List[str]] = None
+    allowed_group_ids: Optional[List[int]] = None
 
 
 class UserUpdateRequest(BaseModel):
@@ -79,6 +84,9 @@ class UserUpdateRequest(BaseModel):
     department: Optional[str] = Field(default=None, max_length=255)
     role: Optional[UserRole] = None
     status: Optional[UserStatus] = None
+    permissions: Optional[List[str]] = None
+    use_default_permissions: Optional[bool] = None
+    allowed_group_ids: Optional[List[int]] = None
 
 
 class UserListResponse(BaseModel):

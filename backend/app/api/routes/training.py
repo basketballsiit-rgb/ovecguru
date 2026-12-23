@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload
 
-from app.api.deps import require_roles
+from app.api.deps import ensure_group_access, get_allowed_group_ids, require_permission
 from app.db.session import get_db
 from app.models import (
     ChatQueryLog,
@@ -18,7 +18,6 @@ from app.models import (
     KnowledgeGap,
     KnowledgeGapStatus,
     User,
-    UserRole,
     VerifiedQA,
 )
 from app.services.ai_client import AIClientError, create_embeddings, is_ai_configured
@@ -29,6 +28,7 @@ from app.services.usage_logger import set_ai_call_source
 logger = logging.getLogger("ovec_guru.training")
 
 router = APIRouter(tags=["User Feedback & Verified Q&A Training"])
+training_manager = require_permission("training")
 
 THAILAND_TZ = timezone(timedelta(hours=7))
 
@@ -217,9 +217,13 @@ def list_verified_qas(
     group_id: Optional[int] = Query(default=None),
     active_only: bool = Query(default=False),
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.KNOWLEDGE_ADMIN)),
+    current_user: User = Depends(training_manager),
 ) -> Dict[str, object]:
     """List expert-approved Verified Q&As along with training KPIs and recent downvoted logs."""
+    allowed_groups = get_allowed_group_ids(current_user)
+    if allowed_groups is not None and group_id is not None:
+        ensure_group_access(current_user, group_id)
+
     stmt = (
         select(VerifiedQA)
         .options(
@@ -229,6 +233,8 @@ def list_verified_qas(
         )
         .order_by(VerifiedQA.is_active.desc(), VerifiedQA.hit_count.desc(), VerifiedQA.updated_at.desc())
     )
+    if allowed_groups is not None:
+        stmt = stmt.where(VerifiedQA.group_id.in_(allowed_groups))
     if group_id is not None:
         stmt = stmt.where(VerifiedQA.group_id == group_id)
     if active_only:
@@ -246,8 +252,11 @@ def list_verified_qas(
 
     items = list(db.scalars(stmt).all())
 
-    # Global training stats
-    all_qas = list(db.scalars(select(VerifiedQA)).all())
+    # Scoped or global training stats
+    all_qas_stmt = select(VerifiedQA)
+    if allowed_groups is not None:
+        all_qas_stmt = all_qas_stmt.where(VerifiedQA.group_id.in_(allowed_groups))
+    all_qas = list(db.scalars(all_qas_stmt).all())
     trained_log_ids = {
         int(x.source_query_log_id) for x in all_qas if x.source_query_log_id is not None
     }
@@ -311,7 +320,7 @@ def list_verified_qas(
 async def create_verified_qa(
     payload: VerifiedQACreateRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.KNOWLEDGE_ADMIN)),
+    current_user: User = Depends(training_manager),
 ) -> Dict[str, object]:
     """Create and embed a new expert-approved Verified Q&A to train น้อง OVEC."""
     clean_q = _clean_text(payload.question_pattern, max_len=2000)
@@ -324,6 +333,7 @@ async def create_verified_qa(
     clean_kw = _clean_text(payload.keywords, max_len=1000)
     clean_ref = _clean_text(payload.reference_note, max_len=500)
     group_id, category_id = _resolve_scope(db, payload.group_id, payload.category_id)
+    ensure_group_access(current_user, group_id)
 
     vec, embed_warning = await _embed_qa_text(clean_q, clean_kw)
 
@@ -373,7 +383,7 @@ async def update_verified_qa(
     qa_id: int,
     payload: VerifiedQAUpdateRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.KNOWLEDGE_ADMIN)),
+    current_user: User = Depends(training_manager),
 ) -> Dict[str, object]:
     """Update an existing Verified Q&A and refresh its vector embedding if question/keywords changed."""
     qa = db.get(VerifiedQA, qa_id)
@@ -382,6 +392,7 @@ async def update_verified_qa(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="ไม่พบรายการคำตอบรับรองที่ระบุ",
         )
+    ensure_group_access(current_user, qa.group_id)
 
     need_reembed = False
     if payload.question_pattern is not None:
@@ -401,10 +412,16 @@ async def update_verified_qa(
     if payload.reference_note is not None:
         qa.reference_note = _clean_text(payload.reference_note, max_len=500)
     if payload.clear_scope:
+        if get_allowed_group_ids(current_user) is not None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="บัญชีที่จำกัดขอบเขตกลุ่มงานไม่สามารถเปลี่ยนคำตอบรับรองเป็นแบบทุกหมวดหมู่ได้",
+            )
         qa.group_id = None
         qa.category_id = None
     elif payload.group_id is not None or payload.category_id is not None:
         g_id, c_id = _resolve_scope(db, payload.group_id, payload.category_id)
+        ensure_group_access(current_user, g_id)
         qa.group_id = g_id
         qa.category_id = c_id
     if payload.is_active is not None:
@@ -439,7 +456,7 @@ async def update_verified_qa(
 async def reembed_verified_qa(
     qa_id: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.KNOWLEDGE_ADMIN)),
+    current_user: User = Depends(training_manager),
 ) -> Dict[str, object]:
     """Generate/refresh the semantic vector embedding for a Verified Q&A entry."""
     qa = db.get(VerifiedQA, qa_id)
@@ -448,6 +465,7 @@ async def reembed_verified_qa(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="ไม่พบรายการคำตอบรับรองที่ระบุ",
         )
+    ensure_group_access(current_user, qa.group_id)
     vec, warning = await _embed_qa_text(qa.question_pattern, qa.keywords)
     if vec is None:
         raise HTTPException(
@@ -473,15 +491,16 @@ async def reembed_verified_qa(
 def delete_verified_qa(
     qa_id: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    current_user: User = Depends(training_manager),
 ) -> Dict[str, object]:
-    """Delete a Verified Q&A entry (Super Admin only)."""
+    """Delete a Verified Q&A entry within the user's authorized group scope."""
     qa = db.get(VerifiedQA, qa_id)
     if qa is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="ไม่พบรายการคำตอบรับรองที่ระบุ",
         )
+    ensure_group_access(current_user, qa.group_id)
     db.delete(qa)
     db.commit()
     invalidate_rag_caches()

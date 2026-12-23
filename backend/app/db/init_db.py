@@ -252,6 +252,19 @@ def ensure_incremental_columns() -> None:
                             text(f"ALTER TABLE chat_query_logs ADD COLUMN {col_name} {col_type}")
                         )
                     logger.info("Added column chat_query_logs.%s.", col_name)
+
+        if insp.has_table("users"):
+            u_cols = {c["name"] for c in insp.get_columns("users")}
+            for col_name, col_type in (
+                ("permissions_json", "TEXT"),
+                ("allowed_group_ids_json", "TEXT"),
+            ):
+                if col_name not in u_cols:
+                    with engine.begin() as conn:
+                        conn.execute(
+                            text(f"ALTER TABLE users ADD COLUMN {col_name} {col_type}")
+                        )
+                    logger.info("Added column users.%s.", col_name)
     except Exception as exc:
         logger.warning("Incremental column check skipped: %s", exc)
 

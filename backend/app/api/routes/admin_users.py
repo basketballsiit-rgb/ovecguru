@@ -1,22 +1,28 @@
 """Super Admin User Management (/api/admin/users) and Governance Policy (/api/admin/governance)."""
 
 from pathlib import Path
-from typing import Optional
+from typing import Dict, List, Optional
 
 from dotenv import set_key
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_governance_policy, require_roles
+from app.api.deps import get_governance_policy, require_roles, serialize_user_response
 from app.core.config import settings
+from app.core.permissions import (
+    PERMISSION_CATALOG,
+    ROLE_DEFAULT_PERMISSIONS,
+    dump_json_list,
+    sanitize_permission_keys,
+)
 from app.core.security import (
     TransportDecryptError,
     hash_password,
     resolve_submitted_password,
 )
 from app.db.session import get_db
-from app.models import GovernancePolicy, User, UserRole, UserStatus
+from app.models import DocumentGroup, GovernancePolicy, User, UserRole, UserStatus
 from app.schemas.auth import (
     AIConfigResponse,
     AIConfigUpdateRequest,
@@ -55,6 +61,34 @@ def _count_active_super_admins(db: Session) -> int:
     )
 
 
+def _validate_allowed_group_ids(db: Session, raw_ids: Optional[List[int]]) -> Optional[str]:
+    """Validate and serialize allowed DocumentGroup IDs (empty or None => unrestricted)."""
+    if not raw_ids:
+        return None
+    cleaned: List[int] = sorted({int(gid) for gid in raw_ids if int(gid) > 0})
+    if not cleaned:
+        return None
+    existing_ids = set(
+        db.scalars(select(DocumentGroup.id).where(DocumentGroup.id.in_(cleaned))).all()
+    )
+    missing = [gid for gid in cleaned if gid not in existing_ids]
+    if missing:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="พบกลุ่มประเภทเอกสารที่ไม่ถูกต้องในรายการขอบเขตสิทธิ์ที่เลือก",
+        )
+    return dump_json_list(cleaned)
+
+
+@router.get("/api/admin/permissions/catalog")
+def read_permission_catalog(_admin: User = Depends(super_admin_only)) -> Dict[str, object]:
+    """Return RAG Console permission catalog and default role presets (Super Admin only)."""
+    return {
+        "permissions": PERMISSION_CATALOG,
+        "role_defaults": ROLE_DEFAULT_PERMISSIONS,
+    }
+
+
 @router.get("/api/admin/users", response_model=UserListResponse)
 def list_users(
     q: Optional[str] = Query(default=None, description="ค้นหาจากชื่อ อีเมล หรือหน่วยงาน"),
@@ -63,6 +97,7 @@ def list_users(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_db),
+    policy: GovernancePolicy = Depends(get_governance_policy),
     _admin: User = Depends(super_admin_only),
 ) -> UserListResponse:
     """List, search, and filter users (Super Admin only)."""
@@ -92,7 +127,7 @@ def list_users(
 
     return UserListResponse(
         total=total,
-        items=[UserResponse.model_validate(u) for u in items],
+        items=[serialize_user_response(u, policy) for u in items],
     )
 
 
@@ -100,9 +135,10 @@ def list_users(
 def create_user(
     payload: UserCreateRequest,
     db: Session = Depends(get_db),
+    policy: GovernancePolicy = Depends(get_governance_policy),
     _admin: User = Depends(super_admin_only),
 ) -> UserResponse:
-    """Create a new user account (Super Admin only)."""
+    """Create a new user account with optional custom permissions & department group scope."""
     normalized_email = payload.email.lower().strip()
     existing = db.scalar(select(User).where(func.lower(User.email) == normalized_email))
     if existing is not None:
@@ -130,6 +166,13 @@ def create_user(
             detail="กรุณากำหนดรหัสผ่านความยาวอย่างน้อย 6 ตัวอักษร (สูงสุด 128 ตัวอักษร)",
         )
 
+    permissions_json: Optional[str] = None
+    allowed_group_ids_json: Optional[str] = None
+    if payload.role != UserRole.SUPER_ADMIN:
+        if payload.permissions is not None:
+            permissions_json = dump_json_list(sanitize_permission_keys(payload.permissions))
+        allowed_group_ids_json = _validate_allowed_group_ids(db, payload.allowed_group_ids)
+
     user = User(
         full_name=payload.full_name.strip(),
         email=normalized_email,
@@ -138,11 +181,13 @@ def create_user(
         role=payload.role,
         status=payload.status,
         is_primary_super=False,
+        permissions_json=permissions_json,
+        allowed_group_ids_json=allowed_group_ids_json,
     )
     db.add(user)
     db.commit()
     db.refresh(user)
-    return UserResponse.model_validate(user)
+    return serialize_user_response(user, policy)
 
 
 @router.patch("/api/admin/users/{user_id}", response_model=UserResponse)
@@ -150,6 +195,7 @@ def update_user(
     user_id: int,
     payload: UserUpdateRequest,
     db: Session = Depends(get_db),
+    policy: GovernancePolicy = Depends(get_governance_policy),
     _admin: User = Depends(super_admin_only),
 ) -> UserResponse:
     """Update a user while strictly protecting the last active Super Admin and Primary Super Admin."""
@@ -219,9 +265,20 @@ def update_user(
     user.role = new_role
     user.status = new_status
 
+    if new_role == UserRole.SUPER_ADMIN:
+        user.permissions_json = None
+        user.allowed_group_ids_json = None
+    else:
+        if payload.use_default_permissions is True:
+            user.permissions_json = None
+        elif payload.permissions is not None:
+            user.permissions_json = dump_json_list(sanitize_permission_keys(payload.permissions))
+        if payload.allowed_group_ids is not None:
+            user.allowed_group_ids_json = _validate_allowed_group_ids(db, payload.allowed_group_ids)
+
     db.commit()
     db.refresh(user)
-    return UserResponse.model_validate(user)
+    return serialize_user_response(user, policy)
 
 
 @router.delete("/api/admin/users/{user_id}", status_code=status.HTTP_200_OK)
@@ -285,6 +342,7 @@ def update_governance_policy(
 def transfer_primary_super_admin(
     payload: TransferPrimarySuperRequest,
     db: Session = Depends(get_db),
+    policy: GovernancePolicy = Depends(get_governance_policy),
     current_user: User = Depends(super_admin_only),
 ) -> UserResponse:
     """Transfer the Primary Super Admin role to another active Super Admin."""
@@ -313,7 +371,7 @@ def transfer_primary_super_admin(
     target.is_primary_super = True
     db.commit()
     db.refresh(target)
-    return UserResponse.model_validate(target)
+    return serialize_user_response(target, policy)
 
 
 # ==============================================================================

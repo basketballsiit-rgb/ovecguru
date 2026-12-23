@@ -62,7 +62,13 @@ const QUICK_WIDGET_PRESETS = [
 ];
 
 export default function AdminWidgetsTab({ token, user, groups = [] }) {
-  const isSuperAdmin = user?.role === "super_admin";
+  const userPerms = user?.permissions || [];
+  const canManage = user?.role === "super_admin" || userPerms.includes("widgets");
+  const isGroupScoped =
+    user?.role !== "super_admin" &&
+    Array.isArray(user?.allowed_group_ids) &&
+    user.allowed_group_ids.length > 0;
+  const defaultScopedValue = isGroupScoped && groups.length > 0 ? `group:${groups[0].id}` : "";
   const baseUrl = import.meta.env.BASE_URL || "/";
   const mascotFullSrc = `${baseUrl}assets/ovec-mascot.png`;
 
@@ -76,7 +82,7 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
   const [editingId, setEditingId] = useState(null);
   const [name, setName] = useState("");
   const [mascotName, setMascotName] = useState("น้อง OVEC");
-  const [scopeValue, setScopeValue] = useState(""); // "" | "group:<id>" | "cat:<id>"
+  const [scopeValue, setScopeValue] = useState(defaultScopedValue); // "" | "group:<id>" | "cat:<id>"
   const [bubblePrompt, setBubblePrompt] = useState(DEFAULT_BUBBLE);
   const [greetingMessage, setGreetingMessage] = useState(DEFAULT_GREETING);
   const [samplesText, setSamplesText] = useState("");
@@ -100,6 +106,12 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
   }, [token]);
 
   useEffect(() => {
+    if (isGroupScoped && !scopeValue && groups.length > 0) {
+      setScopeValue(`group:${groups[0].id}`);
+    }
+  }, [isGroupScoped, scopeValue, groups]);
+
+  useEffect(() => {
     loadWidgets();
   }, [loadWidgets]);
 
@@ -107,7 +119,7 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
     setEditingId(null);
     setName("");
     setMascotName("น้อง OVEC");
-    setScopeValue("");
+    setScopeValue(defaultScopedValue);
     setBubblePrompt(DEFAULT_BUBBLE);
     setGreetingMessage(DEFAULT_GREETING);
     setSamplesText("");
@@ -317,11 +329,11 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
         </div>
       </div>
 
-      {!isSuperAdmin && (
+      {!canManage && (
         <div className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs sm:text-sm text-amber-950 flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0 text-amber-700" strokeWidth={1.75} />
           <span>
-            คุณอยู่ในโหมดดูข้อมูลและคัดลอกโค้ด — เฉพาะผู้ดูแลระบบสูงสุด (Super Admin) เท่านั้นที่สามารถสร้าง แก้ไข หรือลบโปรไฟล์ Widget ได้
+            บัญชีของคุณไม่ได้รับสิทธิ์จัดการโปรไฟล์ Widget น้อง OVEC กรุณาติดต่อผู้ดูแลระบบสูงสุด (Super Admin)
           </span>
         </div>
       )}
@@ -366,7 +378,7 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
             )}
           </div>
 
-          {isSuperAdmin && !editingId && (
+          {canManage && !editingId && (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[11px] font-medium text-stone-500">เติมค่าตัวอย่างด่วน:</span>
               {QUICK_WIDGET_PRESETS.map((p) => (
@@ -390,7 +402,7 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
               ref={nameInputRef}
               type="text"
               required
-              disabled={!isSuperAdmin}
+              disabled={!canManage}
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="เช่น ระบบจัดซื้อจัดจ้าง / เว็บไซต์วิทยาลัยเทคนิค..."
@@ -406,7 +418,7 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
               <input
                 type="text"
                 required
-                disabled={!isSuperAdmin}
+                disabled={!canManage}
                 value={mascotName}
                 onChange={(e) => setMascotName(e.target.value)}
                 placeholder="น้อง OVEC"
@@ -419,12 +431,15 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
                 ขอบเขตเอกสารที่ให้ค้นหา
               </label>
               <select
-                disabled={!isSuperAdmin}
+                disabled={!canManage}
                 value={scopeValue}
                 onChange={(e) => setScopeValue(e.target.value)}
+                required={isGroupScoped}
                 className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-xs sm:text-sm focus:border-ovec-maroon focus:outline-none disabled:bg-stone-100"
               >
-                <option value="">คลังความรู้ สอศ. ทั้งหมด</option>
+                {!isGroupScoped && (
+                  <option value="">คลังความรู้ สอศ. ทั้งหมด</option>
+                )}
                 {groups.map((grp) => (
                   <optgroup key={grp.id} label={grp.name}>
                     <option value={`group:${grp.id}`}>
@@ -447,7 +462,7 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
             </label>
             <input
               type="text"
-              disabled={!isSuperAdmin}
+              disabled={!canManage}
               value={bubblePrompt}
               onChange={(e) => setBubblePrompt(e.target.value)}
               placeholder="สงสัยเรื่องระเบียบ ถามน้อง OVEC ได้ครับ"
@@ -462,7 +477,7 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
             <textarea
               rows={2}
               required
-              disabled={!isSuperAdmin}
+              disabled={!canManage}
               value={greetingMessage}
               onChange={(e) => setGreetingMessage(e.target.value)}
               className="w-full rounded-lg border border-stone-300 px-3 py-2 text-xs sm:text-sm focus:border-ovec-maroon focus:outline-none disabled:bg-stone-100"
@@ -475,7 +490,7 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
             </label>
             <textarea
               rows={3}
-              disabled={!isSuperAdmin}
+              disabled={!canManage}
               value={samplesText}
               onChange={(e) => setSamplesText(e.target.value)}
               placeholder={"วงเงินการจัดซื้อจัดจ้างโดยวิธีเฉพาะเจาะจงกำหนดไว้เท่าใด\nการตรวจรับพัสดุต้องแต่งตั้งคณะกรรมการกี่คน"}
@@ -489,7 +504,7 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
             </label>
             <input
               type="text"
-              disabled={!isSuperAdmin}
+              disabled={!canManage}
               value={allowedOrigins}
               onChange={(e) => setAllowedOrigins(e.target.value)}
               placeholder="* หรือ https://rms.npc.ac.th, *.npc.ac.th"
@@ -506,7 +521,7 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
                 ตำแหน่ง Mascot บนหน้าจอ
               </label>
               <select
-                disabled={!isSuperAdmin}
+                disabled={!canManage}
                 value={position}
                 onChange={(e) => setPosition(e.target.value)}
                 className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-xs focus:border-ovec-maroon focus:outline-none disabled:bg-stone-100"
@@ -524,7 +539,7 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
                 type="number"
                 min={3}
                 max={120}
-                disabled={!isSuperAdmin}
+                disabled={!canManage}
                 value={rateLimit}
                 onChange={(e) => setRateLimit(e.target.value)}
                 className="w-full rounded-lg border border-stone-300 px-3 py-2 text-xs tabular-nums focus:border-ovec-maroon focus:outline-none disabled:bg-stone-100"
@@ -535,7 +550,7 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
           <label className="inline-flex items-center gap-2 text-xs text-stone-700 cursor-pointer">
             <input
               type="checkbox"
-              disabled={!isSuperAdmin}
+              disabled={!canManage}
               checked={isActive}
               onChange={(e) => setIsActive(e.target.checked)}
               className="rounded border-stone-300 text-ovec-maroon focus:ring-ovec-maroon"
@@ -545,7 +560,7 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
 
           <button
             type="submit"
-            disabled={!isSuperAdmin || saving}
+            disabled={!canManage || saving}
             className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-ovec-maroon hover:bg-ovec-dark disabled:bg-stone-300 text-white py-2.5 px-4 text-sm font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
           >
             <Plus className="w-4 h-4 text-amber-300" strokeWidth={1.75} />
@@ -648,7 +663,7 @@ export default function AdminWidgetsTab({ token, user, groups = [] }) {
                             พรีวิว
                           </button>
 
-                          {isSuperAdmin && (
+                          {canManage && (
                             <>
                               <button
                                 type="button"

@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_roles
+from app.api.deps import require_permission, require_roles
 from app.db.session import get_db
 from app.models import ApiMonitorSettings, ApiUsageLog, User, UserRole
 from app.services.ai_client import (
@@ -24,6 +24,7 @@ from app.services.ai_client import (
 from app.services.usage_logger import set_ai_call_source
 
 router = APIRouter(tags=["Admin API Monitor & Quota"])
+api_monitor_viewer = require_permission("api_monitor")
 
 THAILAND_TZ = timezone(timedelta(hours=7))
 
@@ -177,7 +178,7 @@ def _friendly_source_label(source: str) -> str:
 def get_api_monitor_summary(
     days: int = Query(default=7, ge=1, le=90),
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.KNOWLEDGE_ADMIN)),
+    _user: User = Depends(api_monitor_viewer),
 ) -> dict:
     """Return live Cloud AI health verdict, daily/period usage stats, widget breakdown, and error logs."""
     monitor_cfg = _get_or_create_monitor_settings(db)
@@ -383,7 +384,7 @@ def update_api_monitor_settings(
 
 @router.post("/api/admin/api-monitor/live-check")
 async def run_live_api_check(
-    _user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.KNOWLEDGE_ADMIN)),
+    _user: User = Depends(api_monitor_viewer),
 ) -> dict:
     """Actively probe BOTH Embedding API and Chat LLM API right now to verify availability."""
     set_ai_call_source("admin_test")

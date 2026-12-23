@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, joinedload
 
-from app.api.deps import require_category_manager
+from app.api.deps import ensure_group_access, get_allowed_group_ids, require_category_manager
 from app.db.session import get_db
 from app.models import Document, DocumentCategory, DocumentGroup, KnowledgeGap, User
 from app.schemas.category import (
@@ -74,9 +74,14 @@ def list_document_groups(db: Session = Depends(get_db)) -> List[DocumentGroupRes
 def create_document_group(
     payload: DocumentGroupCreate,
     db: Session = Depends(get_db),
-    _manager: User = Depends(require_category_manager),
+    manager: User = Depends(require_category_manager),
 ) -> DocumentGroupResponse:
     """Create a new top-level document group."""
+    if get_allowed_group_ids(manager) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="บัญชีที่จำกัดขอบเขตกลุ่มงานไม่สามารถสร้างกลุ่มประเภทหลักใหม่ได้ (สามารถสร้างหมวดหมู่ย่อยภายในกลุ่มที่รับผิดชอบได้)",
+        )
     name = payload.name.strip()
     existing = db.scalar(select(DocumentGroup).where(func.lower(DocumentGroup.name) == name.lower()))
     if existing is not None:
@@ -103,9 +108,10 @@ def update_document_group(
     group_id: int,
     payload: DocumentGroupUpdate,
     db: Session = Depends(get_db),
-    _manager: User = Depends(require_category_manager),
+    manager: User = Depends(require_category_manager),
 ) -> DocumentGroupResponse:
     """Update a document group's name or description."""
+    ensure_group_access(manager, group_id)
     group = db.get(DocumentGroup, group_id)
     if group is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ไม่พบกลุ่มประเภทเอกสารที่ระบุ")
@@ -159,9 +165,10 @@ def update_document_group(
 def delete_document_group(
     group_id: int,
     db: Session = Depends(get_db),
-    _manager: User = Depends(require_category_manager),
+    manager: User = Depends(require_category_manager),
 ) -> dict:
     """Delete a document group only when it has no child categories."""
+    ensure_group_access(manager, group_id)
     group = db.get(DocumentGroup, group_id)
     if group is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ไม่พบกลุ่มประเภทเอกสารที่ระบุ")
@@ -228,9 +235,10 @@ def list_categories(
 def create_category(
     payload: DocumentCategoryCreate,
     db: Session = Depends(get_db),
-    _manager: User = Depends(require_category_manager),
+    manager: User = Depends(require_category_manager),
 ) -> DocumentCategoryResponse:
     """Create a new document category under an existing document group."""
+    ensure_group_access(manager, payload.group_id)
     group = db.get(DocumentGroup, payload.group_id)
     if group is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ไม่พบกลุ่มประเภทเอกสารหลักที่เลือก")
@@ -272,15 +280,17 @@ def update_category(
     category_id: int,
     payload: DocumentCategoryUpdate,
     db: Session = Depends(get_db),
-    _manager: User = Depends(require_category_manager),
+    manager: User = Depends(require_category_manager),
 ) -> DocumentCategoryResponse:
     """Update a category and auto-sync related records (e.g. knowledge_gaps.suggested_category)."""
     category = db.get(DocumentCategory, category_id)
     if category is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ไม่พบหมวดหมู่เอกสารที่ระบุ")
 
+    ensure_group_access(manager, category.group_id)
     old_name = category.name
     target_group_id = payload.group_id if payload.group_id is not None else category.group_id
+    ensure_group_access(manager, target_group_id)
     target_name = payload.name.strip() if payload.name is not None else category.name
 
     group = db.get(DocumentGroup, target_group_id)
@@ -333,12 +343,13 @@ def update_category(
 def delete_category(
     category_id: int,
     db: Session = Depends(get_db),
-    _manager: User = Depends(require_category_manager),
+    manager: User = Depends(require_category_manager),
 ) -> dict:
     """Delete a category only when no documents are attached to it."""
     category = db.get(DocumentCategory, category_id)
     if category is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ไม่พบหมวดหมู่เอกสารที่ระบุ")
+    ensure_group_access(manager, category.group_id)
 
     doc_count = (
         db.scalar(select(func.count(Document.id)).where(Document.category_id == category_id)) or 0

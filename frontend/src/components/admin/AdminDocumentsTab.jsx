@@ -143,28 +143,47 @@ export default function AdminDocumentsTab({
   const formTopRef = useRef(null);
   const skipNextChunkPreviewRef = useRef(false);
 
+  const userPerms = user.permissions || [];
+  const allowedGroupIds = useMemo(
+    () => (user.role === "super_admin" ? [] : user.allowed_group_ids || []),
+    [user.role, user.allowed_group_ids]
+  );
+
   const canManageCategories =
     user.role === "super_admin" ||
+    userPerms.includes("taxonomy") ||
     (user.role === "knowledge_admin" && policy?.allow_knowledge_admin_manage_categories);
 
   const canArchiveDocs =
     user.role === "super_admin" ||
+    userPerms.includes("documents_archive") ||
     (user.role === "knowledge_admin" && policy?.allow_knowledge_admin_archive_docs);
 
-  const canViewGaps = user.role === "super_admin" || user.role === "knowledge_admin";
+  const canEditDocs =
+    user.role === "super_admin" || userPerms.includes("documents");
+
+  const canViewGaps =
+    user.role === "super_admin" ||
+    userPerms.includes("documents") ||
+    userPerms.includes("training") ||
+    userPerms.includes("query_logs");
 
   useEffect(() => {
-    if (!quickGroupId && groups.length > 0) {
+    if (groups.length > 0 && !groups.some((g) => String(g.id) === String(quickGroupId))) {
       setQuickGroupId(String(groups[0].id));
     }
   }, [groups, quickGroupId]);
 
   useEffect(() => {
-    if (!categoryId && categories.length > 0) {
-      const def = categories.find((c) => c.is_default) || categories[0];
-      setCategoryId(String(def.id));
+    if (!categoryId) {
+      if (categories.length > 0) {
+        const def = categories.find((c) => c.is_default) || categories[0];
+        setCategoryId(String(def.id));
+      } else if (groups.length > 0) {
+        setCategoryId(`group:${groups[0].id}`);
+      }
     }
-  }, [categories, categoryId]);
+  }, [categories, groups, categoryId]);
 
   const loadDocuments = useCallback(async () => {
     setDocsLoading(true);
@@ -172,6 +191,7 @@ export default function AdminDocumentsTab({
       const list = await fetchDocumentsApi({
         q: searchQ || undefined,
         categoryId: filterCatId ? Number(filterCatId) : undefined,
+        groupIds: allowedGroupIds.length > 0 ? allowedGroupIds : undefined,
         status: filterStatus || undefined,
       });
       setDocuments(list);
@@ -180,7 +200,7 @@ export default function AdminDocumentsTab({
     } finally {
       setDocsLoading(false);
     }
-  }, [searchQ, filterCatId, filterStatus]);
+  }, [searchQ, filterCatId, filterStatus, allowedGroupIds]);
 
   const loadGaps = useCallback(async () => {
     if (!canViewGaps) {
@@ -1022,7 +1042,7 @@ export default function AdminDocumentsTab({
                           <span className="hidden sm:inline">ดู</span>
                         </button>
 
-                        {canViewGaps && (
+                        {canEditDocs && (
                           <button
                             type="button"
                             onClick={() => handleOpenEditDoc(doc)}
@@ -1271,7 +1291,7 @@ export default function AdminDocumentsTab({
               <span className="text-xs text-stone-600">
                 แสดงเนื้อหาทั้งหมดที่ถูกหั่นเก็บไว้ในฐานข้อมูล Vector DB
               </span>
-              {canViewGaps && (
+              {canEditDocs && (
                 <button
                   type="button"
                   disabled={reembeddingId === viewingDoc.id}

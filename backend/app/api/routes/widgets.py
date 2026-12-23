@@ -12,14 +12,13 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from app.api.deps import require_roles
+from app.api.deps import ensure_group_access, get_allowed_group_ids, require_permission
 from app.core.config import settings
 from app.db.session import get_db
 from app.models import (
     DocumentCategory,
     DocumentGroup,
     User,
-    UserRole,
     WidgetClient,
 )
 from app.models.widget import generate_widget_key
@@ -49,6 +48,7 @@ from app.services.rag import (
 from app.services.usage_logger import set_ai_call_source
 
 router = APIRouter(tags=["Embeddable Mascot Widgets (น้อง OVEC)"])
+widget_manager = require_permission("widgets")
 
 # Lightweight in-memory sliding-window rate limiter keyed by (widget_key, client_ip)
 _RATE_WINDOW_SECONDS = 60.0
@@ -263,13 +263,17 @@ def _validate_scope_ids(
 @router.get("/api/admin/widgets", response_model=List[WidgetAdminResponse])
 def list_widgets(
     db: Session = Depends(get_db),
-    _current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.KNOWLEDGE_ADMIN)),
+    current_user: User = Depends(widget_manager),
 ) -> List[WidgetAdminResponse]:
-    items = db.scalars(
+    stmt = (
         select(WidgetClient)
         .options(joinedload(WidgetClient.group), joinedload(WidgetClient.category))
         .order_by(WidgetClient.created_at.desc(), WidgetClient.id.desc())
-    ).all()
+    )
+    allowed_groups = get_allowed_group_ids(current_user)
+    if allowed_groups is not None:
+        stmt = stmt.where(WidgetClient.group_id.in_(allowed_groups))
+    items = db.scalars(stmt).all()
     return [_to_admin_response(w) for w in items]
 
 
@@ -281,9 +285,10 @@ def list_widgets(
 def create_widget(
     payload: WidgetCreateRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    current_user: User = Depends(widget_manager),
 ) -> WidgetAdminResponse:
     group_id, category_id = _validate_scope_ids(db, payload.group_id, payload.category_id)
+    ensure_group_access(current_user, group_id)
     cleaned_samples = [q.strip() for q in payload.sample_questions if q.strip()][:6]
 
     widget = WidgetClient(
@@ -317,7 +322,7 @@ def update_widget(
     widget_id: int,
     payload: WidgetUpdateRequest,
     db: Session = Depends(get_db),
-    _current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    current_user: User = Depends(widget_manager),
 ) -> WidgetAdminResponse:
     widget = db.scalar(
         select(WidgetClient)
@@ -329,6 +334,7 @@ def update_widget(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="ไม่พบโปรไฟล์ Widget ที่ระบุ",
         )
+    ensure_group_access(current_user, widget.group_id)
 
     if payload.name is not None:
         widget.name = payload.name.strip()
@@ -339,10 +345,16 @@ def update_widget(
     if payload.bubble_prompt is not None:
         widget.bubble_prompt = payload.bubble_prompt.strip()
     if payload.clear_scope:
+        if get_allowed_group_ids(current_user) is not None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="บัญชีที่จำกัดขอบเขตกลุ่มงานไม่สามารถตั้งค่า Widget ให้ครอบคลุมทุกกลุ่มงานได้",
+            )
         widget.group_id = None
         widget.category_id = None
     elif payload.group_id is not None or payload.category_id is not None:
         g_id, c_id = _validate_scope_ids(db, payload.group_id, payload.category_id)
+        ensure_group_access(current_user, g_id)
         widget.group_id = g_id
         widget.category_id = c_id
     if payload.sample_questions is not None:
@@ -371,7 +383,7 @@ def update_widget(
 def rotate_widget_key(
     widget_id: int,
     db: Session = Depends(get_db),
-    _current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    current_user: User = Depends(widget_manager),
 ) -> WidgetAdminResponse:
     widget = db.scalar(
         select(WidgetClient)
@@ -383,6 +395,7 @@ def rotate_widget_key(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="ไม่พบโปรไฟล์ Widget ที่ระบุ",
         )
+    ensure_group_access(current_user, widget.group_id)
     widget.widget_key = generate_widget_key()
     db.commit()
     db.refresh(widget)
@@ -393,7 +406,7 @@ def rotate_widget_key(
 def delete_widget(
     widget_id: int,
     db: Session = Depends(get_db),
-    _current_user: User = Depends(require_roles(UserRole.SUPER_ADMIN)),
+    current_user: User = Depends(widget_manager),
 ) -> dict:
     widget = db.get(WidgetClient, widget_id)
     if widget is None:
@@ -401,6 +414,7 @@ def delete_widget(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="ไม่พบโปรไฟล์ Widget ที่ระบุ",
         )
+    ensure_group_access(current_user, widget.group_id)
     db.delete(widget)
     db.commit()
     return {"message": "ลบโปรไฟล์ Widget เรียบร้อยแล้ว", "deleted_widget_id": widget_id}

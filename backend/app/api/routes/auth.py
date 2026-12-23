@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_governance_policy
+from app.api.deps import get_current_user, get_governance_policy, serialize_user_response
 from app.core.security import (
     TransportDecryptError,
     create_access_token,
@@ -20,7 +20,6 @@ from app.schemas.auth import (
     MeResponse,
     PublicKeyResponse,
     TokenResponse,
-    UserResponse,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
@@ -80,7 +79,7 @@ def login(
     return TokenResponse(
         access_token=token,
         token_type="bearer",
-        user=UserResponse.model_validate(user),
+        user=serialize_user_response(user, policy),
         governance_policy=GovernancePolicyResponse.model_validate(policy),
     )
 
@@ -92,6 +91,6 @@ def get_me(
 ) -> MeResponse:
     """Return the authenticated user's profile and active governance policy."""
     return MeResponse(
-        user=UserResponse.model_validate(current_user),
+        user=serialize_user_response(current_user, policy),
         governance_policy=GovernancePolicyResponse.model_validate(policy),
     )

@@ -228,10 +228,15 @@ export async function commitDocumentApi(token, payload) {
   return handleJsonResponse(res, "ไม่สามารถนำเข้าเอกสารสู่คลัง Vector DB ได้");
 }
 
-export async function fetchDocumentsApi({ status, categoryId, q } = {}) {
+export async function fetchDocumentsApi({ status, categoryId, groupId, groupIds, q } = {}) {
   const params = new URLSearchParams();
   if (status) params.set("status", status);
   if (categoryId) params.set("category_id", String(categoryId));
+  if (groupId) {
+    params.set("group_id", String(groupId));
+  } else if (Array.isArray(groupIds) && groupIds.length > 0) {
+    params.set("group_ids", groupIds.join(","));
+  }
   if (q && q.trim()) params.set("q", q.trim());
   const qs = params.toString() ? `?${params.toString()}` : "";
   const res = await fetch(apiUrl(`/api/documents${qs}`));
@@ -295,8 +300,15 @@ export async function updateKnowledgeGapApi(token, gapId, payload) {
 }
 
 // ==============================================================================
-// Admin Users & Super Admin Governance
+// Admin Users, Granular Permissions & Super Admin Governance
 // ==============================================================================
+
+export async function fetchPermissionCatalogApi(token) {
+  const res = await fetch(apiUrl("/api/admin/permissions/catalog"), {
+    headers: authHeaders(token),
+  });
+  return handleJsonResponse(res, "ไม่สามารถโหลดรายการสิทธิ์เข้าถึงเมนูได้");
+}
 
 export async function fetchUsersApi(token, { q, role, status } = {}) {
   const params = new URLSearchParams();

@@ -26,9 +26,16 @@ export default function AdminTaxonomyTab({
   categories,
   onTaxonomyChanged,
 }) {
+  const userPerms = user.permissions || [];
   const canManage =
     user.role === "super_admin" ||
+    userPerms.includes("taxonomy") ||
     (user.role === "knowledge_admin" && policy?.allow_knowledge_admin_manage_categories);
+  const isGroupScoped =
+    user.role !== "super_admin" &&
+    Array.isArray(user.allowed_group_ids) &&
+    user.allowed_group_ids.length > 0;
+  const canCreateGroup = canManage && !isGroupScoped;
 
   const [notice, setNotice] = useState(null);
 
@@ -201,10 +208,16 @@ export default function AdminTaxonomyTab({
               )}
             </div>
 
+            {isGroupScoped && !editingGroupId && (
+              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                บัญชีนี้จำกัดขอบเขตเฉพาะกลุ่มงานที่ได้รับมอบหมาย สามารถเพิ่มหรือแก้ไขหมวดหมู่ย่อยทางด้านขวาได้ทันที (การสร้างกลุ่มหลักใหม่สงวนสิทธิ์ให้ Super Admin)
+              </p>
+            )}
+
             <input
               type="text"
               required
-              disabled={!canManage}
+              disabled={!canManage || (isGroupScoped && !editingGroupId)}
               value={groupName}
               onChange={(e) => setGroupName(e.target.value)}
               placeholder="ชื่อกลุ่มประเภทเอกสารหลัก..."
@@ -212,7 +225,7 @@ export default function AdminTaxonomyTab({
             />
             <input
               type="text"
-              disabled={!canManage}
+              disabled={!canManage || (isGroupScoped && !editingGroupId)}
               value={groupDesc}
               onChange={(e) => setGroupDesc(e.target.value)}
               placeholder="คำอธิบายกลุ่ม (ไม่บังคับ)..."
@@ -220,7 +233,7 @@ export default function AdminTaxonomyTab({
             />
             <button
               type="submit"
-              disabled={!canManage || groupSaving || !groupName.trim()}
+              disabled={(!canCreateGroup && !editingGroupId) || groupSaving || !groupName.trim()}
               className="inline-flex items-center gap-1.5 rounded-xl bg-ovec-maroon hover:bg-ovec-dark disabled:bg-stone-300 text-white px-4 py-2 text-xs font-semibold transition"
             >
               <Plus className="w-3.5 h-3.5" />

@@ -1,9 +1,11 @@
 import enum
 from datetime import datetime
+from typing import List, Optional
 
-from sqlalchemy import Boolean, DateTime, Enum as SAEnum, Integer, String, func
+from sqlalchemy import Boolean, DateTime, Enum as SAEnum, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
+from app.core.permissions import parse_json_int_list, parse_json_str_list
 from app.core.security import hash_password, is_bcrypt_hash
 from app.db.base import Base
 
@@ -51,6 +53,10 @@ class User(Base):
         index=True,
     )
     is_primary_super: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    # Optional per-user granular menu permissions (JSON list of keys; NULL = use role defaults)
+    permissions_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Optional department scope (JSON list of document_group IDs; NULL/empty = all groups)
+    allowed_group_ids_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -72,6 +78,16 @@ class User(Base):
     @property
     def password_hashed(self) -> bool:
         return is_bcrypt_hash(self.password_hash)
+
+    @property
+    def custom_permissions(self) -> Optional[List[str]]:
+        return parse_json_str_list(self.permissions_json)
+
+    @property
+    def allowed_group_ids(self) -> List[int]:
+        if self.role == UserRole.SUPER_ADMIN:
+            return []
+        return parse_json_int_list(self.allowed_group_ids_json)
 
     def __repr__(self) -> str:
         return f"<User id={self.id} email={self.email!r} role={self.role.value!r}>"

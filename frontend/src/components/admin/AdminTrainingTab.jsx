@@ -59,8 +59,13 @@ export default function AdminTrainingTab({
   draftFromLog = null,
   onClearDraft = null,
 }) {
-  const isSuperAdmin = user?.role === "super_admin";
-  const canManage = user?.role === "super_admin" || user?.role === "knowledge_admin";
+  const userPerms = user?.permissions || [];
+  const canManage = user?.role === "super_admin" || userPerms.includes("training");
+  const isGroupScoped =
+    user?.role !== "super_admin" &&
+    Array.isArray(user?.allowed_group_ids) &&
+    user.allowed_group_ids.length > 0;
+  const defaultScopedValue = isGroupScoped && groups.length > 0 ? `group:${groups[0].id}` : "";
 
   const [data, setData] = useState({ stats: {}, items: [], pending_downvoted: [] });
   const [loading, setLoading] = useState(true);
@@ -74,7 +79,7 @@ export default function AdminTrainingTab({
   const [keywords, setKeywords] = useState("");
   const [approvedAnswer, setApprovedAnswer] = useState("");
   const [referenceNote, setReferenceNote] = useState("");
-  const [scopeValue, setScopeValue] = useState(""); // "" | "group:<id>" | "cat:<id>"
+  const [scopeValue, setScopeValue] = useState(defaultScopedValue); // "" | "group:<id>" | "cat:<id>"
   const [isActive, setIsActive] = useState(true);
   const [sourceLogId, setSourceLogId] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -102,6 +107,12 @@ export default function AdminTrainingTab({
   }, [token, searchQ, filterGroupId, canManage]);
 
   useEffect(() => {
+    if (isGroupScoped && !scopeValue && groups.length > 0) {
+      setScopeValue(`group:${groups[0].id}`);
+    }
+  }, [isGroupScoped, scopeValue, groups]);
+
+  useEffect(() => {
     const t = setTimeout(() => {
       loadData();
     }, 250);
@@ -120,7 +131,7 @@ export default function AdminTrainingTab({
         ? draftFromLog.cited_documents.join(", ")
         : ""
     );
-    setScopeValue("");
+    setScopeValue(defaultScopedValue);
     setIsActive(true);
     setSourceLogId(draftFromLog.id || null);
     setNotice({
@@ -131,7 +142,7 @@ export default function AdminTrainingTab({
     setTimeout(() => {
       formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 80);
-  }, [draftFromLog, onClearDraft]);
+  }, [draftFromLog, onClearDraft, defaultScopedValue]);
 
   const resetForm = () => {
     setEditingId(null);
@@ -139,7 +150,7 @@ export default function AdminTrainingTab({
     setKeywords("");
     setApprovedAnswer("");
     setReferenceNote("");
-    setScopeValue("");
+    setScopeValue(defaultScopedValue);
     setIsActive(true);
     setSourceLogId(null);
   };
@@ -150,7 +161,7 @@ export default function AdminTrainingTab({
     setApprovedAnswer(logItem.answer_text || "");
     setKeywords("");
     setReferenceNote("");
-    setScopeValue("");
+    setScopeValue(defaultScopedValue);
     setIsActive(true);
     setSourceLogId(logItem.id);
     setNotice({
@@ -550,9 +561,12 @@ export default function AdminTrainingTab({
               <select
                 value={scopeValue}
                 onChange={(e) => setScopeValue(e.target.value)}
+                required={isGroupScoped}
                 className="w-full rounded-lg border border-stone-300 px-3 py-2 text-xs sm:text-sm bg-white focus:border-ovec-maroon focus:outline-none"
               >
-                <option value="">ทุกหมวดหมู่ (ใช้ได้กับทุกแชตและทุก Widget)</option>
+                {!isGroupScoped && (
+                  <option value="">ทุกหมวดหมู่ (ใช้ได้กับทุกแชตและทุก Widget)</option>
+                )}
                 {groups.map((grp) => (
                   <optgroup key={grp.id} label={grp.name}>
                     <option value={`group:${grp.id}`}>ทั้งกลุ่มงาน: {grp.name}</option>
@@ -717,7 +731,7 @@ export default function AdminTrainingTab({
                       >
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
-                      {isSuperAdmin && (
+                      {canManage && (
                         <button
                           type="button"
                           onClick={() => handleDelete(qa)}

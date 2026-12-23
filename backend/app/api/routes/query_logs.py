@@ -12,11 +12,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_roles
+from app.api.deps import require_permission, require_roles
 from app.db.session import get_db
 from app.models import ChatQueryLog, User, UserRole
 
 router = APIRouter(tags=["Admin Question History & Analytics"])
+query_logs_viewer = require_permission("query_logs")
 
 THAILAND_TZ = timezone(timedelta(hours=7))
 THAI_MONTHS_SHORT = [
@@ -140,7 +141,7 @@ def _apply_filters(
 def get_query_logs_summary(
     days: int = Query(default=30, ge=0, le=365, description="0 = ข้อมูลทั้งหมด"),
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.KNOWLEDGE_ADMIN)),
+    _user: User = Depends(query_logs_viewer),
 ) -> Dict[str, object]:
     """Return KPI metrics, daily question trend, Top FAQ, top cited documents, and channel breakdown."""
     now_th = datetime.now(THAILAND_TZ)
@@ -280,7 +281,7 @@ def list_query_logs(
     limit: int = Query(default=30, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.KNOWLEDGE_ADMIN)),
+    _user: User = Depends(query_logs_viewer),
 ) -> Dict[str, object]:
     """Return paginated searchable question & answer logs (newest first)."""
     base_stmt = _apply_filters(select(ChatQueryLog), days, q, source, status_filter, feedback_filter)
@@ -313,7 +314,7 @@ def export_query_logs_csv(
     status_filter: Optional[str] = Query(default=None, alias="status"),
     feedback_filter: Optional[str] = Query(default=None, alias="feedback"),
     db: Session = Depends(get_db),
-    _user: User = Depends(require_roles(UserRole.SUPER_ADMIN, UserRole.KNOWLEDGE_ADMIN)),
+    _user: User = Depends(query_logs_viewer),
 ) -> Response:
     """Export filtered Q&A logs as UTF-8 BOM CSV so Thai characters open crisply in Excel."""
     stmt = _apply_filters(select(ChatQueryLog), days, q, source, status_filter, feedback_filter)

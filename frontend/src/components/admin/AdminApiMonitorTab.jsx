@@ -101,7 +101,9 @@ function statusMeta(status) {
 
 export default function AdminApiMonitorTab({ token, user }) {
   const isSuperAdmin = user?.role === "super_admin";
-  const canView = user?.role === "super_admin" || user?.role === "knowledge_admin";
+  const canView =
+    user?.role === "super_admin" ||
+    (Array.isArray(user?.permissions) && user.permissions.includes("api_monitor"));
 
   const [days, setDays] = useState(7);
   const [summary, setSummary] = useState(null);

@@ -18,9 +18,10 @@ from sqlalchemy.orm import Session, joinedload
 from app.api.deps import (
     ensure_can_archive_document,
     ensure_can_commit_document,
+    ensure_group_access,
     get_current_user,
     get_governance_policy,
-    require_roles,
+    require_permission,
 )
 from app.core.config import settings
 from app.db.session import get_db
@@ -34,7 +35,6 @@ from app.models import (
     KnowledgeGap,
     KnowledgeGapStatus,
     User,
-    UserRole,
 )
 from app.schemas.document import (
     ChunkPreviewItem,
@@ -66,12 +66,8 @@ logger = logging.getLogger("ovec_guru.documents")
 
 router = APIRouter(tags=["Documents, OCR Ingestion & Knowledge Gaps"])
 
-ingestion_roles = require_roles(
-    UserRole.SUPER_ADMIN,
-    UserRole.KNOWLEDGE_ADMIN,
-    UserRole.OCR_REVIEWER,
-)
-admin_or_knowledge = require_roles(UserRole.SUPER_ADMIN, UserRole.KNOWLEDGE_ADMIN)
+doc_manager = require_permission("documents")
+gap_manager = require_permission("documents", "training", "query_logs")
 
 
 def _clean_db_text(value: Optional[str], max_len: Optional[int] = None) -> Optional[str]:
@@ -183,7 +179,7 @@ def extract_and_preview_document(
     file: UploadFile = File(...),
     max_chars: int = Query(default=1200, ge=300, le=4000),
     force_ocr: bool = Query(default=False, description="บังคับใช้ Thai OCR (Poppler + Tesseract tha+eng)"),
-    _user: User = Depends(ingestion_roles),
+    _user: User = Depends(doc_manager),
 ) -> ExtractPreviewResponse:
     """Upload PDF/DOCX/Image into UPLOAD_DIR, extract text (pypdf or Poppler+Tesseract tha+eng),
     and return editable text + Structure-Aware Chunk preview for Human-in-the-Loop review.
@@ -211,7 +207,7 @@ def extract_and_preview_document(
 @router.post("/api/documents/chunk-preview", response_model=ChunkPreviewResponse)
 def preview_structure_chunks(
     payload: ChunkPreviewRequest,
-    _user: User = Depends(ingestion_roles),
+    _user: User = Depends(doc_manager),
 ) -> ChunkPreviewResponse:
     """Re-run Structure-Aware Chunker after human reviewer edits OCR text."""
     chunks_raw = chunk_thai_official_text(payload.text, max_chars=payload.max_chars)
@@ -242,7 +238,11 @@ async def commit_document_incremental(
     """
     ensure_can_commit_document(current_user, policy, payload.ingestion_type)
 
+    if payload.category_id is None and payload.group_id is not None:
+        ensure_group_access(current_user, payload.group_id)
+
     category = _resolve_target_category(db, payload.category_id, payload.group_id)
+    ensure_group_access(current_user, category.group_id)
 
     # Validate file_path unless manual entry without physical file
     if payload.ingestion_type != "manual":
@@ -252,12 +252,20 @@ async def commit_document_incremental(
     old_doc: Optional[Document] = None
     if payload.replace_document_id is not None:
         ensure_can_archive_document(current_user, policy)
-        old_doc = db.get(Document, payload.replace_document_id)
+        old_doc = db.scalar(
+            select(Document)
+            .options(joinedload(Document.category))
+            .where(Document.id == payload.replace_document_id)
+        )
         if old_doc is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="ไม่พบเอกสารฉบับเดิมที่ต้องการแทนที่",
             )
+        ensure_group_access(
+            current_user,
+            old_doc.category.group_id if old_doc.category else None,
+        )
 
     clean_title = _clean_db_text(payload.title, max_len=500)
     if not clean_title or len(clean_title) < 2:
@@ -410,10 +418,11 @@ def list_documents(
     doc_status: Optional[DocumentStatus] = Query(default=None, alias="status"),
     category_id: Optional[int] = Query(default=None),
     group_id: Optional[int] = Query(default=None),
+    group_ids: Optional[str] = Query(default=None, description="กรองหลายกลุ่มงาน คั่นด้วยลูกน้ำ เช่น 1,2"),
     q: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
 ) -> List[DocumentResponse]:
-    """List documents with optional filters by status, category, group, or title keyword."""
+    """List documents with optional filters by status, category, group(s), or title keyword."""
     stmt = (
         select(Document)
         .join(DocumentCategory, Document.category_id == DocumentCategory.id)
@@ -426,6 +435,16 @@ def list_documents(
         stmt = stmt.where(Document.category_id == category_id)
     if group_id is not None:
         stmt = stmt.where(DocumentCategory.group_id == group_id)
+    elif group_ids and group_ids.strip():
+        parsed_ids: List[int] = []
+        for token in group_ids.split(","):
+            token = token.strip()
+            if token.isdigit():
+                val = int(token)
+                if val > 0:
+                    parsed_ids.append(val)
+        if parsed_ids:
+            stmt = stmt.where(DocumentCategory.group_id.in_(parsed_ids))
     if q and q.strip():
         stmt = stmt.where(Document.title.ilike(f"%{q.strip()}%"))
 
@@ -482,7 +501,7 @@ def update_document_metadata(
     document_id: int,
     payload: DocumentUpdateRequest,
     db: Session = Depends(get_db),
-    current_user: User = Depends(admin_or_knowledge),
+    current_user: User = Depends(doc_manager),
     policy: GovernancePolicy = Depends(get_governance_policy),
 ) -> DocumentResponse:
     """Update document metadata (title, category_id, effective_date, optional status)."""
@@ -494,12 +513,17 @@ def update_document_metadata(
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ไม่พบเอกสารที่ระบุ")
 
+    ensure_group_access(current_user, doc.category.group_id if doc.category else None)
+
     if payload.status is not None and payload.status != doc.status:
         ensure_can_archive_document(current_user, policy)
         doc.status = payload.status
 
     if payload.category_id is not None or payload.group_id is not None:
+        if payload.category_id is None and payload.group_id is not None:
+            ensure_group_access(current_user, payload.group_id)
         cat = _resolve_target_category(db, payload.category_id, payload.group_id)
+        ensure_group_access(current_user, cat.group_id)
         doc.category_id = cat.id
         doc.category = cat
 
@@ -533,7 +557,7 @@ def update_document_metadata(
 async def reembed_document_chunks(
     document_id: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(admin_or_knowledge),
+    current_user: User = Depends(doc_manager),
 ) -> DocumentResponse:
     """Resume embedding missing chunks (or re-embed all chunks if already complete)."""
     doc = db.scalar(
@@ -546,6 +570,7 @@ async def reembed_document_chunks(
     )
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ไม่พบเอกสารที่ระบุ")
+    ensure_group_access(current_user, doc.category.group_id if doc.category else None)
     if not doc.chunks:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="เอกสารนี้ไม่มี Chunk สำหรับสร้างเวกเตอร์")
 
@@ -599,9 +624,14 @@ def delete_document(
     """Permanently delete a document, its chunks/vectors, and its physical file in UPLOAD_DIR."""
     ensure_can_archive_document(current_user, policy)
 
-    doc = db.get(Document, document_id)
+    doc = db.scalar(
+        select(Document)
+        .options(joinedload(Document.category))
+        .where(Document.id == document_id)
+    )
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ไม่พบเอกสารที่ระบุ")
+    ensure_group_access(current_user, doc.category.group_id if doc.category else None)
 
     file_path_str = doc.file_path
     db.delete(doc)
@@ -651,6 +681,7 @@ def update_document_status(
     )
     if doc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="ไม่พบเอกสารที่ระบุ")
+    ensure_group_access(current_user, doc.category.group_id if doc.category else None)
 
     doc.status = payload.status
     db.commit()
@@ -714,7 +745,7 @@ def download_original_document_file(
 def list_knowledge_gaps(
     gap_status: Optional[KnowledgeGapStatus] = Query(default=None, alias="status"),
     db: Session = Depends(get_db),
-    _user: User = Depends(admin_or_knowledge),
+    _user: User = Depends(gap_manager),
 ) -> List[KnowledgeGapResponse]:
     """List unanswered questions recorded in knowledge_gaps ordered by frequency."""
     stmt = select(KnowledgeGap).order_by(
@@ -731,7 +762,7 @@ def update_knowledge_gap(
     gap_id: int,
     payload: KnowledgeGapUpdateRequest,
     db: Session = Depends(get_db),
-    _user: User = Depends(admin_or_knowledge),
+    _user: User = Depends(gap_manager),
 ) -> KnowledgeGapResponse:
     """Update status or suggested_category of a knowledge gap item."""
     gap = db.get(KnowledgeGap, gap_id)

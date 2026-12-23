@@ -79,7 +79,9 @@ function formatLatency(ms) {
 
 export default function AdminQueryLogsTab({ token, user, onPromoteToTraining = null }) {
   const isSuperAdmin = user?.role === "super_admin";
-  const canView = user?.role === "super_admin" || user?.role === "knowledge_admin";
+  const canView =
+    user?.role === "super_admin" ||
+    (Array.isArray(user?.permissions) && user.permissions.includes("query_logs"));
 
   const [days, setDays] = useState(30);
   const [summary, setSummary] = useState(null);

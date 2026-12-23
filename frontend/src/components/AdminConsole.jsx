@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertCircle,
@@ -32,15 +32,21 @@ const ROLE_LABELS = {
 };
 
 const SUB_TABS = [
-  { id: "documents", label: "คลังเอกสาร & นำเข้าข้อมูล RAG", icon: FileUp },
-  { id: "training", label: "ฝึกสอนน้อง OVEC (Q&A)", icon: GraduationCap },
-  { id: "query_logs", label: "ประวัติคำถาม & สถิติ", icon: MessageSquareText },
-  { id: "taxonomy", label: "กลุ่มประเภท & หมวดหมู่เอกสาร", icon: FolderTree },
-  { id: "widgets", label: "เชื่อมต่อระบบอื่น (น้อง OVEC)", icon: Code2 },
-  { id: "api_monitor", label: "สถานะ & โควตา API", icon: Activity },
-  { id: "users", label: "จัดการผู้ใช้งาน & สิทธิ์ผู้ดูแลสูงสุด", icon: Users },
-  { id: "architecture", label: "สถาปัตยกรรมระบบ", icon: Cpu },
+  { id: "documents", label: "คลังเอกสาร & นำเข้าข้อมูล RAG", icon: FileUp, permission: "documents" },
+  { id: "training", label: "ฝึกสอนน้อง OVEC (Q&A)", icon: GraduationCap, permission: "training" },
+  { id: "query_logs", label: "ประวัติคำถาม & สถิติ", icon: MessageSquareText, permission: "query_logs" },
+  { id: "taxonomy", label: "กลุ่มประเภท & หมวดหมู่เอกสาร", icon: FolderTree, permission: "taxonomy" },
+  { id: "widgets", label: "เชื่อมต่อระบบอื่น (น้อง OVEC)", icon: Code2, permission: "widgets" },
+  { id: "api_monitor", label: "สถานะ & โควตา API", icon: Activity, permission: "api_monitor" },
+  { id: "users", label: "จัดการผู้ใช้งาน & กำหนดสิทธิ์", icon: Users, superOnly: true },
+  { id: "architecture", label: "สถาปัตยกรรมระบบ", icon: Cpu, permission: "architecture" },
 ];
+
+function userHasPermission(user, permKey) {
+  if (!user) return false;
+  if (user.role === "super_admin") return true;
+  return Array.isArray(user.permissions) && user.permissions.includes(permKey);
+}
 
 export default function AdminConsole({
   groups,
@@ -81,6 +87,42 @@ export default function AdminConsole({
   useEffect(() => {
     refreshSession();
   }, [refreshSession]);
+
+  const currentUser = session?.user || null;
+
+  const visibleTabs = useMemo(() => {
+    if (!currentUser) return [];
+    return SUB_TABS.filter((tab) => {
+      if (tab.superOnly) return currentUser.role === "super_admin";
+      return userHasPermission(currentUser, tab.permission);
+    });
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (visibleTabs.length === 0) return;
+    if (!visibleTabs.some((t) => t.id === subTab)) {
+      setSubTab(visibleTabs[0].id);
+    }
+  }, [visibleTabs, subTab]);
+
+  const allowedGroupIds = useMemo(() => {
+    if (!currentUser || currentUser.role === "super_admin") return [];
+    return Array.isArray(currentUser.allowed_group_ids) ? currentUser.allowed_group_ids : [];
+  }, [currentUser]);
+
+  const isGroupScoped = allowedGroupIds.length > 0;
+
+  const visibleGroups = useMemo(() => {
+    if (!isGroupScoped) return groups;
+    const allowedSet = new Set(allowedGroupIds);
+    return groups.filter((g) => allowedSet.has(g.id));
+  }, [groups, isGroupScoped, allowedGroupIds]);
+
+  const visibleCategories = useMemo(() => {
+    if (!isGroupScoped) return categories;
+    const allowedSet = new Set(allowedGroupIds);
+    return categories.filter((c) => allowedSet.has(c.group_id));
+  }, [categories, isGroupScoped, allowedGroupIds]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -193,10 +235,11 @@ export default function AdminConsole({
   }
 
   const { user, governance_policy: policy } = session;
+  const canAccessTraining = userHasPermission(user, "training");
 
   return (
     <div className="max-w-[1440px] w-full mx-auto px-3 sm:px-6 py-5 space-y-5">
-      {/* Authenticated Admin Header Bar + Primary Super Admin Status + 4 Sub-Tabs */}
+      {/* Authenticated Admin Header Bar + Scope Badge + Dynamic Authorized Sub-Tabs */}
       <div className="rounded-2xl bg-white border border-stone-200 shadow-card overflow-hidden">
         <div className="px-4 sm:px-5 py-3.5 bg-ovec-paper border-b border-stone-200 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -219,9 +262,20 @@ export default function AdminConsole({
                     Primary Super Admin: {primarySuperName}
                   </span>
                 ) : null}
+                {isGroupScoped ? (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-rose-50 border border-rose-200 px-2 py-0.5 text-[11px] font-medium text-ovec-maroon">
+                    <FolderTree className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                    ขอบเขตกลุ่มงาน: {visibleGroups.map((g) => g.name).join(", ") || `${allowedGroupIds.length} กลุ่ม`}
+                  </span>
+                ) : user.role !== "super_admin" ? (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-stone-100 border border-stone-200 px-2 py-0.5 text-[11px] font-medium text-stone-600">
+                    ขอบเขต: ทุกกลุ่มงาน
+                  </span>
+                ) : null}
               </div>
               <div className="text-xs text-stone-500 truncate">
                 {ROLE_LABELS[user.role] || user.role} · {user.email}
+                {user.department ? ` · ${user.department}` : ""}
               </div>
             </div>
           </div>
@@ -236,100 +290,122 @@ export default function AdminConsole({
           </button>
         </div>
 
-        {/* 4 Sub-Tabs Navigation */}
-        <div className="px-3 sm:px-5 py-2 bg-white flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-          {SUB_TABS.map((tab) => {
-            const Icon = tab.icon;
-            const active = subTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setSubTab(tab.id)}
-                className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs sm:text-sm font-medium transition-colors ${
-                  active
-                    ? "bg-ovec-maroon text-white"
-                    : "text-stone-600 hover:bg-ovec-cream hover:text-ovec-maroon"
-                }`}
-              >
-                <Icon
-                  className={`w-4 h-4 ${active ? "text-amber-300" : "text-stone-400"}`}
-                  strokeWidth={1.75}
-                />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        {/* Dynamic Sub-Tabs Navigation (auto-hides unauthorized tabs) */}
+        {visibleTabs.length > 0 && (
+          <div className="px-3 sm:px-5 py-2 bg-white flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {visibleTabs.map((tab) => {
+              const Icon = tab.icon;
+              const active = subTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setSubTab(tab.id)}
+                  className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs sm:text-sm font-medium transition-colors ${
+                    active
+                      ? "bg-ovec-maroon text-white"
+                      : "text-stone-600 hover:bg-ovec-cream hover:text-ovec-maroon"
+                  }`}
+                >
+                  <Icon
+                    className={`w-4 h-4 ${active ? "text-amber-300" : "text-stone-400"}`}
+                    strokeWidth={1.75}
+                  />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
+      {/* Empty State when user has zero RAG Console permissions assigned */}
+      {visibleTabs.length === 0 && (
+        <div className="rounded-2xl bg-white border border-stone-200 border-t-[3px] border-t-ovec-gold p-8 text-center max-w-xl mx-auto shadow-card space-y-2.5">
+          <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 flex items-center justify-center mx-auto">
+            <Lock className="w-5 h-5" strokeWidth={1.75} />
+          </div>
+          <h3 className="text-base font-semibold text-stone-900">
+            บัญชีนี้ยังไม่ได้รับสิทธิ์เข้าถึงเมนูใน RAG Console
+          </h3>
+          <p className="text-xs sm:text-sm text-stone-600 leading-relaxed">
+            คุณยังสามารถใช้งานหน้าแชตบอทค้นหาข้อมูลได้ตามปกติ หากต้องการสิทธิ์จัดการเอกสาร ฝึกสอนน้อง OVEC หรือดูรายงาน กรุณาติดต่อผู้ดูแลระบบสูงสุด (Super Admin) เพื่อเปิดสิทธิ์เมนูที่เมนู &ldquo;จัดการผู้ใช้งาน &amp; กำหนดสิทธิ์&rdquo; ครับ
+          </p>
+        </div>
+      )}
+
       {/* Active Sub-Tab Body */}
-      {subTab === "documents" && (
+      {visibleTabs.some((t) => t.id === "documents") && subTab === "documents" && (
         <AdminDocumentsTab
           token={token}
           user={user}
           policy={policy}
-          groups={groups}
-          categories={categories}
+          groups={visibleGroups}
+          categories={visibleCategories}
           onTaxonomyChanged={onTaxonomyChanged}
         />
       )}
 
-      {subTab === "training" && (
+      {visibleTabs.some((t) => t.id === "training") && subTab === "training" && (
         <AdminTrainingTab
           token={token}
           user={user}
-          groups={groups}
-          categories={categories}
+          groups={visibleGroups}
+          categories={visibleCategories}
           draftFromLog={draftTrainingLog}
           onClearDraft={() => setDraftTrainingLog(null)}
         />
       )}
 
-      {subTab === "query_logs" && (
+      {visibleTabs.some((t) => t.id === "query_logs") && subTab === "query_logs" && (
         <AdminQueryLogsTab
           token={token}
           user={user}
-          onPromoteToTraining={(logRow) => {
-            setDraftTrainingLog(logRow);
-            setSubTab("training");
-          }}
+          onPromoteToTraining={
+            canAccessTraining
+              ? (logRow) => {
+                  setDraftTrainingLog(logRow);
+                  setSubTab("training");
+                }
+              : null
+          }
         />
       )}
 
-      {subTab === "taxonomy" && (
+      {visibleTabs.some((t) => t.id === "taxonomy") && subTab === "taxonomy" && (
         <AdminTaxonomyTab
           token={token}
           user={user}
           policy={policy}
-          groups={groups}
-          categories={categories}
+          groups={visibleGroups}
+          categories={visibleCategories}
           onTaxonomyChanged={onTaxonomyChanged}
         />
       )}
 
-      {subTab === "widgets" && (
+      {visibleTabs.some((t) => t.id === "widgets") && subTab === "widgets" && (
         <AdminWidgetsTab
           token={token}
           user={user}
-          groups={groups}
+          groups={visibleGroups}
         />
       )}
 
-      {subTab === "api_monitor" && (
+      {visibleTabs.some((t) => t.id === "api_monitor") && subTab === "api_monitor" && (
         <AdminApiMonitorTab token={token} user={user} />
       )}
 
-      {subTab === "users" && (
+      {visibleTabs.some((t) => t.id === "users") && subTab === "users" && (
         <AdminUsersTab
           token={token}
           user={user}
           policy={policy}
+          groups={groups}
           onSessionRefresh={refreshSession}
         />
       )}
 
-      {subTab === "architecture" && (
+      {visibleTabs.some((t) => t.id === "architecture") && subTab === "architecture" && (
         <AdminArchitectureTab token={token} user={user} />
       )}
     </div>
