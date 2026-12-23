@@ -32,14 +32,62 @@ const ROLE_LABELS = {
 };
 
 const SUB_TABS = [
-  { id: "documents", label: "คลังเอกสาร & นำเข้าข้อมูล RAG", icon: FileUp, permission: "documents" },
-  { id: "training", label: "ฝึกสอนน้อง OVEC (Q&A)", icon: GraduationCap, permission: "training" },
-  { id: "query_logs", label: "ประวัติคำถาม & สถิติ", icon: MessageSquareText, permission: "query_logs" },
-  { id: "taxonomy", label: "กลุ่มประเภท & หมวดหมู่เอกสาร", icon: FolderTree, permission: "taxonomy" },
-  { id: "widgets", label: "เชื่อมต่อระบบอื่น (น้อง OVEC)", icon: Code2, permission: "widgets" },
-  { id: "api_monitor", label: "สถานะ & โควตา API", icon: Activity, permission: "api_monitor" },
-  { id: "users", label: "จัดการผู้ใช้งาน & กำหนดสิทธิ์", icon: Users, superOnly: true },
-  { id: "architecture", label: "สถาปัตยกรรมระบบ", icon: Cpu, permission: "architecture" },
+  {
+    id: "documents",
+    label: "คลังเอกสาร RAG",
+    fullLabel: "คลังเอกสาร & นำเข้าข้อมูล RAG",
+    icon: FileUp,
+    permission: "documents",
+  },
+  {
+    id: "training",
+    label: "ฝึกสอนน้อง OVEC",
+    fullLabel: "ฝึกสอนน้อง OVEC (Q&A)",
+    icon: GraduationCap,
+    permission: "training",
+  },
+  {
+    id: "query_logs",
+    label: "ประวัติคำถาม",
+    fullLabel: "ประวัติคำถาม & สถิติ",
+    icon: MessageSquareText,
+    permission: "query_logs",
+  },
+  {
+    id: "taxonomy",
+    label: "หมวดหมู่เอกสาร",
+    fullLabel: "กลุ่มประเภท & หมวดหมู่เอกสาร",
+    icon: FolderTree,
+    permission: "taxonomy",
+  },
+  {
+    id: "widgets",
+    label: "เชื่อมต่อ Widget",
+    fullLabel: "เชื่อมต่อระบบอื่น (น้อง OVEC)",
+    icon: Code2,
+    permission: "widgets",
+  },
+  {
+    id: "api_monitor",
+    label: "สถานะ API",
+    fullLabel: "สถานะ & โควตา API",
+    icon: Activity,
+    permission: "api_monitor",
+  },
+  {
+    id: "users",
+    label: "ผู้ใช้งาน & สิทธิ์",
+    fullLabel: "จัดการผู้ใช้งาน & กำหนดสิทธิ์",
+    icon: Users,
+    superOnly: true,
+  },
+  {
+    id: "architecture",
+    label: "สถาปัตยกรรม",
+    fullLabel: "สถาปัตยกรรมระบบ",
+    icon: Cpu,
+    permission: "architecture",
+  },
 ];
 
 function userHasPermission(user, permKey) {
@@ -290,9 +338,9 @@ export default function AdminConsole({
           </button>
         </div>
 
-        {/* Dynamic Sub-Tabs Navigation (auto-hides unauthorized tabs) */}
+        {/* Dynamic Sub-Tabs Navigation (fits all tabs on one screen without clipping) */}
         {visibleTabs.length > 0 && (
-          <div className="px-3 sm:px-5 py-2 bg-white flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <div className="px-3 sm:px-4 py-2 bg-white flex flex-wrap items-center gap-1">
             {visibleTabs.map((tab) => {
               const Icon = tab.icon;
               const active = subTab === tab.id;
@@ -300,15 +348,16 @@ export default function AdminConsole({
                 <button
                   key={tab.id}
                   type="button"
+                  title={tab.fullLabel || tab.label}
                   onClick={() => setSubTab(tab.id)}
-                  className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs sm:text-sm font-medium transition-colors ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs sm:text-[13px] font-medium whitespace-nowrap transition-colors ${
                     active
                       ? "bg-ovec-maroon text-white"
                       : "text-stone-600 hover:bg-ovec-cream hover:text-ovec-maroon"
                   }`}
                 >
                   <Icon
-                    className={`w-4 h-4 ${active ? "text-amber-300" : "text-stone-400"}`}
+                    className={`w-3.5 h-3.5 shrink-0 ${active ? "text-amber-300" : "text-stone-400"}`}
                     strokeWidth={1.75}
                   />
                   <span>{tab.label}</span>
