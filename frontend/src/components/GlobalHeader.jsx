@@ -1,5 +1,13 @@
-import { useState } from "react";
-import { MessageSquareText, ShieldCheck } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  BookOpen,
+  ChevronDown,
+  ExternalLink,
+  MessageSquareText,
+  ShieldCheck,
+  UserRound,
+} from "lucide-react";
+import { apiUrl } from "../lib/api";
 
 const FONT_LEVELS = [100, 108, 116, 125];
 
@@ -12,6 +20,26 @@ export default function GlobalHeader({
 }) {
   const baseUrl = import.meta.env.BASE_URL || "/";
   const [logoSrc, setLogoSrc] = useState(`${baseUrl}assets/ovec-logo.png`);
+  const [manualMenuOpen, setManualMenuOpen] = useState(false);
+  const manualMenuRef = useRef(null);
+
+  useEffect(() => {
+    if (!manualMenuOpen) return;
+    const handleClickOutside = (e) => {
+      if (manualMenuRef.current && !manualMenuRef.current.contains(e.target)) {
+        setManualMenuOpen(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === "Escape") setManualMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, [manualMenuOpen]);
 
   const handleLogoError = () => {
     const fallback = `${baseUrl}assets/ovec-logo.svg`;
@@ -79,6 +107,87 @@ export default function GlobalHeader({
                 <span className="truncate">ผู้ดูแลระบบ (RAG Console)</span>
               </button>
             </nav>
+
+            {/* User & Admin Manuals Dropdown (opens PDF inline in new tab) */}
+            <div className="relative shrink-0" ref={manualMenuRef}>
+              <button
+                type="button"
+                onClick={() => setManualMenuOpen((prev) => !prev)}
+                aria-expanded={manualMenuOpen}
+                aria-haspopup="menu"
+                title="เปิดอ่านคู่มือการใช้งานระบบ (PDF)"
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs sm:text-sm font-medium transition-colors ${
+                  manualMenuOpen
+                    ? "bg-white text-ovec-dark border-white shadow-sm"
+                    : "bg-black/20 border-white/15 text-rose-100 hover:bg-white/15 hover:text-white"
+                }`}
+              >
+                <BookOpen className="w-4 h-4 shrink-0 text-amber-300" strokeWidth={1.75} />
+                <span className="hidden md:inline">คู่มือ</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${
+                    manualMenuOpen ? "rotate-180 text-ovec-maroon" : "text-rose-200/80"
+                  }`}
+                  strokeWidth={2}
+                />
+              </button>
+
+              {manualMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-2 w-72 rounded-xl bg-white text-stone-800 border border-stone-200 shadow-lg overflow-hidden z-40"
+                >
+                  <div className="px-3.5 py-2 bg-ovec-paper border-b border-stone-200 text-[11px] font-semibold text-ovec-maroon">
+                    คู่มือการใช้งานระบบ OVEC GUIDE (PDF)
+                  </div>
+                  <div className="p-1.5 space-y-1">
+                    <a
+                      role="menuitem"
+                      href={apiUrl("/api/manuals/user")}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => setManualMenuOpen(false)}
+                      className="flex items-start gap-2.5 rounded-lg px-2.5 py-2 hover:bg-ovec-cream transition-colors group"
+                    >
+                      <div className="w-7 h-7 rounded-lg bg-ovec-cream border border-stone-200 text-ovec-maroon flex items-center justify-center shrink-0 mt-0.5">
+                        <UserRound className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-stone-900 group-hover:text-ovec-maroon flex items-center justify-between gap-1">
+                          <span>คู่มือผู้ใช้งานทั่วไป</span>
+                          <ExternalLink className="w-3 h-3 text-stone-400 shrink-0" />
+                        </div>
+                        <p className="text-[11px] text-stone-500 leading-snug mt-0.5">
+                          วิธีค้นหาข้อมูล ถามน้อง OVEC และเปิดดูไฟล์ PDF ต้นฉบับ (11 หน้า)
+                        </p>
+                      </div>
+                    </a>
+
+                    <a
+                      role="menuitem"
+                      href={apiUrl("/api/manuals/admin")}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => setManualMenuOpen(false)}
+                      className="flex items-start gap-2.5 rounded-lg px-2.5 py-2 hover:bg-ovec-cream transition-colors group"
+                    >
+                      <div className="w-7 h-7 rounded-lg bg-rose-50 border border-rose-200 text-ovec-maroon flex items-center justify-center shrink-0 mt-0.5">
+                        <ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-semibold text-stone-900 group-hover:text-ovec-maroon flex items-center justify-between gap-1">
+                          <span>คู่มือผู้ดูแลระบบ (RAG Console)</span>
+                          <ExternalLink className="w-3 h-3 text-stone-400 shrink-0" />
+                        </div>
+                        <p className="text-[11px] text-stone-500 leading-snug mt-0.5">
+                          นำเข้าเอกสาร Thai OCR ฝึกสอน Q&amp;A Widget และกำหนดสิทธิ์ (22 หน้า)
+                        </p>
+                      </div>
+                    </a>
+                  </div>
+                </div>
+              )}
+            </div>
 
             {/* Font Size Adjuster: ก- / ก+ (100%, 108%, 116%, 125%) */}
             <div

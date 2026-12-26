@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
+  BookOpen,
   Briefcase,
   Building2,
+  ExternalLink,
   GraduationCap,
   Loader2,
   Mic,
@@ -13,7 +15,7 @@ import {
   Square,
   UserCheck,
 } from "lucide-react";
-import { streamChatApi } from "../lib/api";
+import { apiUrl, streamChatApi } from "../lib/api";
 import CitationsSection from "./CitationCard";
 import AnswerFeedbackBar from "./AnswerFeedbackBar";
 import FormattedAnswer from "./FormattedAnswer";
@@ -509,6 +511,18 @@ export default function ChatInterface({ categories = [], categoriesLoading = fal
                         สอบถามระเบียบ ประกาศ หลักสูตร งานบุคคล การเงินพัสดุ และกิจการนักเรียนนักศึกษาของ สอศ.
                         ระบบสืบค้นเฉพาะเอกสารที่บังคับใช้ล่าสุด พร้อมระบุหมวด ข้อ และไฮไลต์ต้นฉบับให้ตรวจสอบได้ทันที
                       </p>
+                      <div className="mt-3.5">
+                        <a
+                          href={apiUrl("/api/manuals/user")}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-ovec-paper hover:border-ovec-maroon/40 hover:text-ovec-maroon px-3 py-1.5 text-xs font-medium text-stone-700 transition-colors"
+                        >
+                          <BookOpen className="w-3.5 h-3.5 text-ovec-maroon" strokeWidth={1.75} />
+                          <span>คู่มือการใช้งานสำหรับผู้ใช้งานทั่วไป (PDF)</span>
+                          <ExternalLink className="w-3 h-3 text-stone-400" strokeWidth={1.75} />
+                        </a>
+                      </div>
                     </div>
 
                     <div className="shrink-0 self-center sm:self-auto flex flex-col items-center">

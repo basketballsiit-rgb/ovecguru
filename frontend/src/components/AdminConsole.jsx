@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Activity,
   AlertCircle,
+  BookOpen,
   CheckCircle2,
   Code2,
   Cpu,
   Crown,
+  ExternalLink,
   Eye,
   EyeOff,
   FileUp,
@@ -19,7 +21,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { changePasswordApi, fetchMeApi, fetchUsersApi, loginApi } from "../lib/api";
+import { apiUrl, changePasswordApi, fetchMeApi, fetchUsersApi, loginApi } from "../lib/api";
 import AdminApiMonitorTab from "./admin/AdminApiMonitorTab";
 import AdminArchitectureTab from "./admin/AdminArchitectureTab";
 import AdminDocumentsTab from "./admin/AdminDocumentsTab";
@@ -517,6 +519,19 @@ export default function AdminConsole({
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-700 shrink-0" strokeWidth={1.75} />
               <span>เข้ารหัสรหัสผ่านด้วย RSA-OAEP ก่อนส่ง และจัดเก็บแบบ bcrypt Hash ทุกบัญชี</span>
             </div>
+
+            <div className="pt-2 border-t border-stone-100 text-center">
+              <a
+                href={apiUrl("/api/manuals/admin")}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-ovec-maroon hover:underline"
+              >
+                <BookOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span>เปิดอ่านคู่มือผู้ดูแลระบบ RAG Console (PDF)</span>
+                <ExternalLink className="w-3 h-3 opacity-70" strokeWidth={1.75} />
+              </a>
+            </div>
           </form>
         </div>
       </div>
@@ -619,7 +634,17 @@ export default function AdminConsole({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={apiUrl("/api/manuals/admin")}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="เปิดอ่านคู่มือผู้ดูแลระบบ RAG Console (PDF)"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 bg-white hover:bg-ovec-cream hover:border-ovec-maroon/40 hover:text-ovec-maroon px-3 py-1.5 text-xs font-medium text-stone-700 transition-colors"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-ovec-maroon" strokeWidth={1.75} />
+              คู่มือผู้ดูแล
+            </a>
             <button
               type="button"
               onClick={() => setShowChangePwModal(true)}

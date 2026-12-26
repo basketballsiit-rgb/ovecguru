@@ -1,7 +1,10 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
+from urllib.parse import quote
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -98,3 +101,48 @@ def health_check(db: Session = Depends(get_db)) -> dict:
         "upload_dir": settings.UPLOAD_DIR,
         "error": error_detail,
     }
+
+
+_MANUAL_FILES = {
+    "user": (
+        "OVEC_GUIDE_User_Manual.pdf",
+        "คู่มือผู้ใช้งานระบบ_OVEC_GUIDE.pdf",
+    ),
+    "admin": (
+        "OVEC_GUIDE_Admin_Manual.pdf",
+        "คู่มือผู้ดูแลระบบ_OVEC_GUIDE.pdf",
+    ),
+}
+
+
+@app.get("/api/manuals/{manual_type}", tags=["System"])
+def serve_manual_pdf(
+    manual_type: str,
+    download: bool = Query(default=False, description="ตั้งค่า true เพื่อดาวน์โหลดไฟล์แทนเปิดอ่านบนเบราว์เซอร์"),
+):
+    """Serve the official Thai User Manual or Admin Manual PDF inline in the browser."""
+    entry = _MANUAL_FILES.get(manual_type.lower().strip())
+    if entry is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="ไม่พบคู่มือที่ระบุ (รองรับ user และ admin)",
+        )
+    filename, thai_filename = entry
+    repo_root = Path(__file__).resolve().parents[2]
+    pdf_path = repo_root / "docs" / "manuals" / filename
+    if not pdf_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="ยังไม่พบไฟล์คู่มือ PDF บนเซิร์ฟเวอร์",
+        )
+
+    disp = "attachment" if download else "inline"
+    utf8_name = quote(thai_filename, safe="")
+    return FileResponse(
+        path=str(pdf_path),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'{disp}; filename="{filename}"; filename*=UTF-8\'\'{utf8_name}',
+            "Cache-Control": "public, max-age=3600",
+        },
+    )
